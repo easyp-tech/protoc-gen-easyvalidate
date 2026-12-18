@@ -15,7 +15,6 @@ import (
 
 	"github.com/easyp-tech/protoc-gen-easyvalidate/internal/celcompiler"
 	"github.com/easyp-tech/protoc-gen-easyvalidate/internal/codegen"
-	"github.com/easyp-tech/protoc-gen-easyvalidate/internal/codegen/golang"
 	"github.com/easyp-tech/protoc-gen-easyvalidate/valir"
 )
 
@@ -52,9 +51,15 @@ func Run(req *pluginpb.CodeGeneratorRequest) *pluginpb.CodeGeneratorResponse {
 		return plugin.Response()
 	}
 
+	filesByPath := make(map[string]protoreflect.FileDescriptor, len(plugin.Files))
+	for _, pf := range plugin.Files {
+		filesByPath[pf.Desc.Path()] = pf.Desc
+	}
+
 	err = renderFiles(parsedOpts.Lang, codegen.RenderContext{
-		Plugin:  plugin,
-		Options: parsedOpts,
+		Plugin:      plugin,
+		Options:     parsedOpts,
+		FilesByPath: filesByPath,
 	}, irFiles)
 	if err != nil {
 		plugin.Error(err)
@@ -151,17 +156,17 @@ func formatDiagnosticErrors(diags []valir.Diagnostic) error {
 }
 
 func renderFiles(lang string, ctx codegen.RenderContext, files []*valir.File) error {
-	switch lang {
-	case "", "go":
-		err := golang.NewRenderer().Render(ctx, files)
-		if err != nil {
-			return fmt.Errorf("render go validators: %w", err)
-		}
-
-		return nil
-	default:
+	factory, ok := lookupRenderer(lang)
+	if !ok {
 		return fmt.Errorf("%w %q", ErrUnsupportedLanguage, lang)
 	}
+	renderer := factory()
+	err := renderer.Render(ctx, files)
+	if err != nil {
+		return fmt.Errorf("render %s validators: %w", renderer.Language(), err)
+	}
+
+	return nil
 }
 
 func errorResponse(err error) *pluginpb.CodeGeneratorResponse {
