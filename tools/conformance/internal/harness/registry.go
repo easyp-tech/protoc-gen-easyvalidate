@@ -36,6 +36,9 @@ func DefaultRegistry() *Registry {
 		NewTypeScriptRunner(),
 		NewJavaRunner(),
 		NewKotlinRunner(),
+		NewSwiftRunner(),
+		NewDartRunner(),
+		NewRustRunner(),
 	)
 }
 

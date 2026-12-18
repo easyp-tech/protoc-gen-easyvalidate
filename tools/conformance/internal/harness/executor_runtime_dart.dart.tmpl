@@ -1,0 +1,271 @@
+void _indexFileDescriptorProto(
+  _desc.FileDescriptorProto file,
+  Map<String, _desc.FieldDescriptorProto> exts,
+  Map<String, _desc.DescriptorProto> msgs,
+) {
+  void walkMsg(String prefix, _desc.DescriptorProto md) {
+    final full = prefix.isNotEmpty ? '$prefix.${md.name}' : md.name;
+    msgs[full] = md;
+    for (final ext in md.extension) {
+      exts['$full.${ext.name}'] = ext;
+    }
+    for (final nested in md.nestedType) {
+      walkMsg(full, nested);
+    }
+  }
+
+  final pkg = file.package;
+  for (final ext in file.extension) {
+    final full = pkg.isNotEmpty ? '$pkg.${ext.name}' : ext.name;
+    exts[full] = ext;
+  }
+  for (final md in file.messageType) {
+    walkMsg(pkg, md);
+  }
+}
+
+({
+  Map<String, _desc.FieldDescriptorProto> exts,
+  Map<String, _desc.DescriptorProto> msgs,
+}) _collectFdsetIndexes(_desc.FileDescriptorSet? fdset) {
+  final exts = <String, _desc.FieldDescriptorProto>{};
+  final msgs = <String, _desc.DescriptorProto>{};
+
+  final validateFdp = _desc.FileDescriptorProto.fromBuffer(
+    base64Decode(_validateFdpBase64),
+  );
+  _indexFileDescriptorProto(validateFdp, exts, msgs);
+
+  if (fdset != null) {
+    for (final file in fdset.file) {
+      _indexFileDescriptorProto(file, exts, msgs);
+    }
+  }
+  return (exts: exts, msgs: msgs);
+}
+
+_valpb.FieldPath _toProtoFieldPath(List<_ev.FieldPathElement> elems) {
+  final out = _valpb.FieldPath();
+  for (final el in elems) {
+    final p = _valpb.FieldPathElement()..fieldName = el.fieldName;
+    if (el.fieldNumber != 0) {
+      p.fieldNumber = el.fieldNumber;
+    }
+    if (el.fieldType != 0) {
+      final ft = _desc.FieldDescriptorProto_Type.valueOf(el.fieldType);
+      if (ft != null) {
+        p.fieldType = ft;
+      }
+    }
+    switch (el.subscript) {
+      case _ev.SubscriptKind.listIndex:
+        p.index = $fixnum.Int64(el.index ?? 0);
+      case _ev.SubscriptKind.boolKey:
+        p.boolKey = el.boolKey ?? false;
+      case _ev.SubscriptKind.intKey:
+        p.intKey = el.intKey ?? $fixnum.Int64.ZERO;
+      case _ev.SubscriptKind.uintKey:
+        p.uintKey = el.uintKey ?? $fixnum.Int64.ZERO;
+      case _ev.SubscriptKind.stringKey:
+        p.stringKey = el.stringKey ?? '';
+      case _ev.SubscriptKind.none:
+        break;
+    }
+    if (el.subscript != _ev.SubscriptKind.none) {
+      if (el.keyType != 0) {
+        final kt = _desc.FieldDescriptorProto_Type.valueOf(el.keyType);
+        if (kt != null) {
+          p.keyType = kt;
+        }
+      }
+      if (el.valueType != 0) {
+        final vt = _desc.FieldDescriptorProto_Type.valueOf(el.valueType);
+        if (vt != null) {
+          p.valueType = vt;
+        }
+      }
+    }
+    out.elements.add(p);
+  }
+  return out;
+}
+
+_valpb.FieldPath? _unmarshalRulePath(
+  String rulePath,
+  Map<String, _desc.FieldDescriptorProto> exts,
+  Map<String, _desc.DescriptorProto> msgs,
+) {
+  final elements = <_valpb.FieldPathElement>[];
+  var curProto = msgs['buf.validate.FieldRules'];
+  var rem = rulePath;
+
+  while (rem.isNotEmpty) {
+    late final String seg;
+    var isExt = false;
+    if (rem.startsWith('[')) {
+      final end = rem.indexOf(']');
+      if (end < 0) {
+        return null;
+      }
+      isExt = true;
+      seg = rem.substring(1, end);
+      rem = rem.substring(end + 1);
+      if (rem.startsWith('.')) {
+        rem = rem.substring(1);
+      }
+    } else {
+      final dot = rem.indexOf('.');
+      if (dot >= 0) {
+        seg = rem.substring(0, dot);
+        rem = rem.substring(dot + 1);
+      } else {
+        seg = rem;
+        rem = '';
+      }
+    }
+
+    var fieldSeg = seg;
+    var idxStr = '';
+    if (!isExt) {
+      final lb = fieldSeg.indexOf('[');
+      if (lb >= 0 && fieldSeg.endsWith(']')) {
+        idxStr = fieldSeg.substring(lb + 1, fieldSeg.length - 1);
+        fieldSeg = fieldSeg.substring(0, lb);
+      }
+    }
+
+    if (isExt) {
+      final extProto = exts[fieldSeg];
+      if (extProto == null) {
+        return null;
+      }
+      final el = _valpb.FieldPathElement()
+        ..fieldNumber = extProto.number
+        ..fieldName = '[$fieldSeg]'
+        ..fieldType = extProto.type;
+      elements.add(el);
+      if (extProto.typeName.isNotEmpty) {
+        final tname = extProto.typeName.startsWith('.')
+            ? extProto.typeName.substring(1)
+            : extProto.typeName;
+        curProto = msgs[tname];
+      }
+      continue;
+    }
+
+    if (curProto == null) {
+      return null;
+    }
+    _desc.FieldDescriptorProto? matched;
+    for (final fp in curProto.field) {
+      if (fp.name == fieldSeg) {
+        matched = fp;
+        break;
+      }
+    }
+    if (matched == null) {
+      return null;
+    }
+    final el = _valpb.FieldPathElement()
+      ..fieldNumber = matched.number
+      ..fieldName = matched.name
+      ..fieldType = matched.type;
+    if (idxStr.isNotEmpty) {
+      el.index = $fixnum.Int64.parseInt(idxStr);
+    }
+    elements.add(el);
+    if (matched.typeName.isNotEmpty) {
+      final tname = matched.typeName.startsWith('.')
+          ? matched.typeName.substring(1)
+          : matched.typeName;
+      curProto = msgs[tname];
+    }
+  }
+
+  return _valpb.FieldPath()..elements.addAll(elements);
+}
+
+_harness.TestResult _runCase(
+  String typeUrl,
+  List<int> raw,
+  Map<String, _desc.FieldDescriptorProto> exts,
+  Map<String, _desc.DescriptorProto> msgs,
+) {
+  final slash = typeUrl.lastIndexOf('/');
+  final fullName = slash >= 0 ? typeUrl.substring(slash + 1) : typeUrl;
+
+  final compErr = _compileErrors[fullName];
+  if (compErr != null) {
+    return _harness.TestResult()..compilationError = compErr;
+  }
+  if (fullName == 'google.protobuf.Any') {
+    return _harness.TestResult()..success = true;
+  }
+
+  final entry = _caseRegistry[fullName];
+  if (entry == null) {
+    return _harness.TestResult()
+      ..unexpectedError = 'unknown message type: $fullName';
+  }
+
+  final Object msg;
+  try {
+    msg = entry.create(raw);
+  } catch (err) {
+    return _harness.TestResult()..unexpectedError = 'unmarshal case: $err';
+  }
+
+  try {
+    entry.validate(msg);
+  } on _ev.ValidationError catch (err) {
+    final violations = _valpb.Violations();
+    for (final v in err.violations) {
+      final pv = _valpb.Violation()
+        ..ruleId = v.ruleId
+        ..message = v.message;
+      if (v.forKey) {
+        pv.forKey = true;
+      }
+      if (v.fieldPath.isNotEmpty) {
+        pv.field_5 = _toProtoFieldPath(v.fieldPath);
+      }
+      if (v.rulePath.isNotEmpty) {
+        final rp = _unmarshalRulePath(v.rulePath, exts, msgs);
+        if (rp != null) {
+          pv.rule = rp;
+        }
+      }
+      violations.violations.add(pv);
+    }
+    return _harness.TestResult()..validationError = violations;
+  } on _ev.ValidationRuntimeError catch (err) {
+    return _harness.TestResult()..runtimeError = err.message;
+  } catch (err) {
+    return _harness.TestResult()..runtimeError = err.toString();
+  }
+
+  return _harness.TestResult()..success = true;
+}
+
+Future<void> main() async {
+  final builder = BytesBuilder(copy: false);
+  await for (final chunk in stdin) {
+    builder.add(chunk);
+  }
+  final input = builder.takeBytes();
+  final req = _harness.TestConformanceRequest.fromBuffer(input);
+  final indexes = _collectFdsetIndexes(req.hasFdset() ? req.fdset : null);
+
+  final resp = _harness.TestConformanceResponse();
+  for (final entry in req.cases.entries) {
+    resp.results[entry.key] = _runCase(
+      entry.value.typeUrl,
+      entry.value.value,
+      indexes.exts,
+      indexes.msgs,
+    );
+  }
+
+  stdout.add(resp.writeToBuffer());
+  await stdout.flush();
+}

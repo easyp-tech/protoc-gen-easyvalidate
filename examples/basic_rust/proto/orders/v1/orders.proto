@@ -1,0 +1,152 @@
+syntax = "proto3";
+
+package orders.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "val/v1/val.proto";
+import "validate/validate.proto";
+
+option (val.v1.file).code_prefix = "ORD_";
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_PENDING = 1;
+  ORDER_STATUS_CONFIRMED = 2;
+}
+
+message ShippingAddress {
+  string city = 1 [(val.v1.field) = {
+    required: true
+    code: "SHIP_CITY_INVALID"
+    string: {min_len: 2, max_len: 64}
+  }];
+  string postal_code = 2;
+  string internal_notes = 3 [(val.v1.field) = {
+    required: true
+    string: {min_len: 3}
+  }];
+}
+
+message CreateOrderRequest {
+  option (val.v1.message) = {
+    field_mask_field: "update_mask"
+    default_contexts: ["create"]
+    nested: {
+      path: "shipping.postal_code"
+      rules: {
+        code: "SHIP_POSTAL_INVALID"
+        string: {pattern: "^[0-9]{5}$"}
+      }
+    }
+    cel: {
+      id: "order.delivery_window"
+      code: "DELIVERY_WINDOW_INVALID"
+      message: "deliver_by must be after created_at"
+      expression: "!has(this.deliver_by) || !has(this.created_at) || this.deliver_by > this.created_at"
+    }
+  };
+
+  string id = 1 [(val.v1.field) = {
+    required: true
+    code: "ID_INVALID"
+    contexts: ["patch"]
+    string: {uuid: true}
+  }];
+
+  string customer_email = 2 [(val.v1.field) = {
+    required: true
+    code: "CUSTOMER_EMAIL_INVALID"
+    error_message: "Provide a valid customer email address"
+    contexts: ["create"]
+    string: {email: true}
+  }];
+
+  int64 total_cents = 3 [(val.v1.field) = {
+    code: "TOTAL_OUT_OF_RANGE"
+    int64: {gt: 0, lte: 10000000}
+  }];
+
+  OrderStatus status = 4 [(val.v1.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+
+  ShippingAddress shipping = 5 [(val.v1.field) = {
+    skipped_fields: ["internal_notes"]
+  }];
+
+  string promo_code = 6 [(val.v1.field) = {
+    shadow: true
+    code: "PROMO_CODE_SHADOW"
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {pattern: "^PROMO-[0-9]{4}$"}
+  }];
+
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp deliver_by = 8;
+  google.protobuf.Timestamp expires_at = 9 [(val.v1.field) = {
+    code: "ORDER_EXPIRED"
+    timestamp: {gt_now: true}
+  }];
+  google.protobuf.FieldMask update_mask = 10;
+
+  // Proto3 explicit presence (`Option<String>` in prost) + Rust keyword field (`r#type`).
+  optional string type = 11 [(val.v1.field) = {
+    code: "ORDER_TYPE_INVALID"
+    string: {in: ["standard", "express"]}
+  }];
+
+  // Required oneof with a Rust keyword variant (`match` -> `Match`).
+  oneof contact {
+    option (val.v1.oneof).required = true;
+    string phone = 12 [(val.v1.field) = {
+      code: "CONTACT_PHONE_INVALID"
+      string: {pattern: "^\\+[0-9]{7,15}$"}
+    }];
+    string match = 13 [(val.v1.field) = {
+      code: "CONTACT_MATCH_INVALID"
+      string: {min_len: 3}
+    }];
+  }
+}
+
+// buf.validate dialect showcase.
+message BufProfile {
+  option (buf.validate.message).cel = {
+    id: "profile.handle_matches_email"
+    message: "handle must differ from email"
+    expression: "this.handle != this.email"
+  };
+
+  string handle = 1 [(buf.validate.field).string = {min_len: 3, max_len: 32, pattern: "^[a-z0-9_]+$"}];
+  string email = 2 [(buf.validate.field).string.email = true];
+  repeated string tags = 3 [(buf.validate.field).repeated = {
+    max_items: 4
+    unique: true
+    items: {string: {min_len: 2}}
+  }];
+}
+
+// Legacy PGV (validate.rules) dialect showcase.
+message LegacyPayment {
+  string currency = 1 [(validate.rules).string = {in: ["USD", "EUR", "GBP"]}];
+  int64 amount_cents = 2 [(validate.rules).int64.gt = 0];
+}
+
+// Recursive message hierarchy showcase (`Option<Box<OrgNode>>` in prost).
+message OrgNode {
+  string code = 1 [(val.v1.field) = {
+    required: true
+    code: "ORG_CODE_INVALID"
+    string: {pattern: "^[A-Z]{2,8}$"}
+  }];
+  OrgNode parent = 2;
+  repeated OrgNode children = 3;
+}
+
+// Message without rules — verifies emit_empty=true vs emit_empty=false.
+message AuditMarker {
+  string trace_id = 1;
+}

@@ -1,0 +1,262 @@
+import EasyValidateRuntime
+import Foundation
+import SwiftProtobuf
+
+private struct DescriptorIndex {
+    var exts: [String: SwiftProtobuf.Google_Protobuf_FieldDescriptorProto] = [:]
+    var msgs: [String: SwiftProtobuf.Google_Protobuf_DescriptorProto] = [:]
+
+    mutating func ingest(_ fdset: SwiftProtobuf.Google_Protobuf_FileDescriptorSet) {
+        for file in fdset.file {
+            let pkg = file.package
+            for ext in file.extension {
+                let full = pkg.isEmpty ? ext.name : "\(pkg).\(ext.name)"
+                exts[full] = ext
+            }
+            for md in file.messageType {
+                walkMsg(prefix: pkg, md: md)
+            }
+        }
+    }
+
+    private mutating func walkMsg(prefix: String, md: SwiftProtobuf.Google_Protobuf_DescriptorProto) {
+        let full = prefix.isEmpty ? md.name : "\(prefix).\(md.name)"
+        msgs[full] = md
+        for ext in md.extension {
+            exts["\(full).\(ext.name)"] = ext
+        }
+        for nested in md.nestedType {
+            walkMsg(prefix: full, md: nested)
+        }
+    }
+}
+
+private func toProtoFieldPath(_ elems: [EasyValidateRuntime.FieldPathElement]) -> Buf_Validate_FieldPath {
+    var out = Buf_Validate_FieldPath()
+    out.elements.reserveCapacity(elems.count)
+    for el in elems {
+        var pe = Buf_Validate_FieldPathElement()
+        pe.fieldName = el.fieldName
+        if el.fieldNumber != 0 {
+            pe.fieldNumber = el.fieldNumber
+        }
+        if el.fieldType != 0, let ft = SwiftProtobuf.Google_Protobuf_FieldDescriptorProto.TypeEnum(rawValue: Int(el.fieldType)) {
+            pe.fieldType = ft
+        }
+        switch el.subscriptValue {
+        case .none:
+            break
+        case .index(let i):
+            pe.index = i
+        case .boolKey(let b):
+            pe.boolKey = b
+        case .intKey(let i):
+            pe.intKey = i
+        case .uintKey(let u):
+            pe.uintKey = u
+        case .stringKey(let s):
+            pe.stringKey = s
+        }
+        if el.subscriptValue != .none {
+            if el.keyType != 0, let kt = SwiftProtobuf.Google_Protobuf_FieldDescriptorProto.TypeEnum(rawValue: Int(el.keyType)) {
+                pe.keyType = kt
+            }
+            if el.valueType != 0, let vt = SwiftProtobuf.Google_Protobuf_FieldDescriptorProto.TypeEnum(rawValue: Int(el.valueType)) {
+                pe.valueType = vt
+            }
+        }
+        out.elements.append(pe)
+    }
+    return out
+}
+
+private func unmarshalRulePath(_ rulePath: String, index: DescriptorIndex) -> Buf_Validate_FieldPath? {
+    var elements: [Buf_Validate_FieldPathElement] = []
+    var curProto = index.msgs["buf.validate.FieldRules"]
+    var rem = Substring(rulePath)
+
+    while !rem.isEmpty {
+        let seg: String
+        let isExt: Bool
+        if rem.hasPrefix("[") {
+            guard let closeIdx = rem.firstIndex(of: "]") else { return nil }
+            isExt = true
+            seg = String(rem[rem.index(after: rem.startIndex)..<closeIdx])
+            rem = rem[rem.index(after: closeIdx)...]
+            if rem.hasPrefix(".") {
+                rem = rem.dropFirst()
+            }
+        } else {
+            isExt = false
+            if let dotIdx = rem.firstIndex(of: ".") {
+                seg = String(rem[..<dotIdx])
+                rem = rem[rem.index(after: dotIdx)...]
+            } else {
+                seg = String(rem)
+                rem = ""
+            }
+        }
+
+        if isExt {
+            guard let extProto = index.exts[seg] else { return nil }
+            var el = Buf_Validate_FieldPathElement()
+            el.fieldNumber = extProto.number
+            el.fieldName = "[\(seg)]"
+            el.fieldType = extProto.type
+            elements.append(el)
+            if !extProto.typeName.isEmpty {
+                let tname = extProto.typeName.hasPrefix(".") ? String(extProto.typeName.dropFirst()) : extProto.typeName
+                curProto = index.msgs[tname]
+            } else {
+                curProto = nil
+            }
+            continue
+        }
+
+        var fieldName = seg
+        var idxVal: UInt64?
+        if let lb = seg.firstIndex(of: "["), seg.hasSuffix("]") {
+            let numStr = String(seg[seg.index(after: lb)..<seg.index(before: seg.endIndex)])
+            idxVal = UInt64(numStr)
+            fieldName = String(seg[..<lb])
+        }
+
+        guard let protoMsg = curProto,
+              let matched = protoMsg.field.first(where: { $0.name == fieldName }) else {
+            return nil
+        }
+
+        var el = Buf_Validate_FieldPathElement()
+        el.fieldNumber = matched.number
+        el.fieldName = matched.name
+        el.fieldType = matched.type
+        if let idx = idxVal {
+            el.index = idx
+        }
+        elements.append(el)
+        if !matched.typeName.isEmpty {
+            let tname = matched.typeName.hasPrefix(".") ? String(matched.typeName.dropFirst()) : matched.typeName
+            curProto = index.msgs[tname]
+        } else {
+            curProto = nil
+        }
+    }
+
+    var path = Buf_Validate_FieldPath()
+    path.elements = elements
+    return path
+}
+
+private func runSingleCase(
+    typeURL: String,
+    raw: Data,
+    index: DescriptorIndex
+) -> Buf_Validate_Conformance_Harness_TestResult {
+    var result = Buf_Validate_Conformance_Harness_TestResult()
+    let fullName: String
+    if let slash = typeURL.lastIndex(of: "/") {
+        fullName = String(typeURL[typeURL.index(after: slash)...])
+    } else {
+        fullName = typeURL
+    }
+
+    if let compErr = lookupCompileError(fullName) {
+        result.compilationError = compErr
+        return result
+    }
+    if fullName == "google.protobuf.Any" {
+        result.success = true
+        return result
+    }
+
+    do {
+        let handled = try dispatchAndValidateCase(fullName: fullName, raw: raw)
+        if !handled {
+            result.unexpectedError = "unknown message type: \(fullName)"
+            return result
+        }
+        result.success = true
+        return result
+    } catch let err as EasyValidateRuntime.ValidationError {
+        var protoViolations = Buf_Validate_Violations()
+        protoViolations.violations.reserveCapacity(err.violations.count)
+        for v in err.violations {
+            var pv = Buf_Validate_Violation()
+            pv.ruleID = v.ruleID
+            pv.message = v.message
+            if v.forKey {
+                pv.forKey = true
+            }
+            if !v.fieldPath.isEmpty {
+                pv.field = toProtoFieldPath(v.fieldPath)
+            }
+            if !v.rulePath.isEmpty, let rp = unmarshalRulePath(v.rulePath, index: index) {
+                pv.rule = rp
+            }
+            protoViolations.violations.append(pv)
+        }
+        result.validationError = protoViolations
+        return result
+    } catch let err as EasyValidateRuntime.ValidationRuntimeError {
+        result.runtimeError = err.message
+        return result
+    } catch let err as UnmarshalCaseError {
+        result.unexpectedError = "unmarshal case: \(err.detail)"
+        return result
+    } catch {
+        result.runtimeError = String(describing: error)
+        return result
+    }
+}
+
+struct UnmarshalCaseError: Error {
+    let detail: String
+}
+
+func decodeAndValidate<M: SwiftProtobuf.Message & EasyValidateRuntime.Validatable>(
+    _ type: M.Type,
+    raw: Data
+) throws {
+    let msg: M
+    do {
+        var decodeOpts = SwiftProtobuf.BinaryDecodingOptions()
+        decodeOpts.messageDepthLimit = 1_000
+        msg = try M(serializedBytes: raw, options: decodeOpts)
+    } catch {
+        throw UnmarshalCaseError(detail: String(describing: error))
+    }
+    try msg.validateAll()
+}
+
+private func runConformanceMain() {
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    do {
+        var decodeOpts = SwiftProtobuf.BinaryDecodingOptions()
+        decodeOpts.messageDepthLimit = 1_000
+        let req = try Buf_Validate_Conformance_Harness_TestConformanceRequest(
+            serializedBytes: input,
+            options: decodeOpts
+        )
+        var index = DescriptorIndex()
+        if let fdsData = try? Data(contentsOf: URL(fileURLWithPath: baseFDSPath)),
+           let baseFDS = try? SwiftProtobuf.Google_Protobuf_FileDescriptorSet(serializedBytes: fdsData) {
+            index.ingest(baseFDS)
+        }
+        if req.hasFdset {
+            index.ingest(req.fdset)
+        }
+
+        var resp = Buf_Validate_Conformance_Harness_TestConformanceResponse()
+        for (caseName, anyMsg) in req.cases {
+            resp.results[caseName] = runSingleCase(typeURL: anyMsg.typeURL, raw: anyMsg.value, index: index)
+        }
+        let out = try resp.serializedBytes() as Data
+        FileHandle.standardOutput.write(out)
+    } catch {
+        let msg = "swift conformance executor fatal error: \(error)\n"
+        FileHandle.standardError.write(Data(msg.utf8))
+        exit(1)
+    }
+}
+
+runConformanceMain()

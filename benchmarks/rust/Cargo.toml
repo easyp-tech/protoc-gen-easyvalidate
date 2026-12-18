@@ -1,0 +1,20 @@
+[package]
+name = "easyvalidate-benchmarks-rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+easyvalidate-runtime = { path = "../../runtime/rust" }
+prost = "0.14"
+prost-types = "0.14"
+regex = "1"
+
+[build-dependencies]
+prost-build = "0.14"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -100,14 +100,18 @@ func NewRegistry() *Registry {
 // inline runtime bundles compiled into this binary.
 //
 // Wave 1 ships Python, TypeScript, Java, and Kotlin inline bundles;
-// Waves 2-3 add further per-language runtime/embed_<lang>.go files
-// (exporting <Lang>Bundle) and register them here during wave integration.
+// Wave 2 adds Swift, Dart, and Rust inline bundles; Wave 3 adds further
+// per-language runtime/embed_<lang>.go files (exporting <Lang>Bundle)
+// and registers them here during wave integration.
 func DefaultRegistry() *Registry {
 	reg := NewRegistry()
 	mustRegister(reg, "python", PythonBundle)
 	mustRegister(reg, "typescript", TypeScriptBundle)
 	mustRegister(reg, "java", JavaBundle)
 	mustRegister(reg, "kotlin", KotlinBundle)
+	mustRegister(reg, "swift", SwiftBundle)
+	mustRegister(reg, "dart", DartBundle)
+	mustRegister(reg, "rust", RustBundle)
 
 	return reg
 }

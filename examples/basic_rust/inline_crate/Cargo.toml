@@ -1,0 +1,16 @@
+[package]
+name = "basic-rust-inline-example"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+# NOTE: Intentionally ZERO `easyvalidate-runtime` dependency!
+# All runtime types are embedded via `runtime=inline` in `gen_inline/easyvalidate_runtime.rs`.
+[dependencies]
+prost = "0.14"
+prost-types = "0.14"
+regex = "1"
+
+[build-dependencies]
+prost-build = "0.14"

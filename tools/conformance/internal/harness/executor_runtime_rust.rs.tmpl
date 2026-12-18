@@ -1,0 +1,278 @@
+use ::std::collections::HashMap;
+use ::std::io::{Read, Write};
+use ::prost::Message as _;
+
+static FDS_STATIC: &[u8] = include_bytes!("../fds_prost.binpb");
+
+struct DescriptorIndex {
+    exts: HashMap<String, ::prost_types::FieldDescriptorProto>,
+    msgs: HashMap<String, ::prost_types::DescriptorProto>,
+}
+
+impl DescriptorIndex {
+    fn from_fdsets(
+        static_fds: Option<&::prost_types::FileDescriptorSet>,
+        req_fds: Option<&::prost_types::FileDescriptorSet>,
+    ) -> Self {
+        let mut idx = Self {
+            exts: HashMap::new(),
+            msgs: HashMap::new(),
+        };
+        if let Some(fds) = static_fds {
+            idx.ingest(fds);
+        }
+        if let Some(fds) = req_fds {
+            idx.ingest(fds);
+        }
+        idx
+    }
+
+    fn ingest(&mut self, fds: &::prost_types::FileDescriptorSet) {
+        for file in &fds.file {
+            let pkg = file.package.as_deref().unwrap_or("");
+            for ext in &file.extension {
+                let name = ext.name.as_deref().unwrap_or("");
+                let full = if pkg.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{pkg}.{name}")
+                };
+                self.exts.insert(full, ext.clone());
+            }
+            for md in &file.message_type {
+                self.walk_msg(pkg, md);
+            }
+        }
+    }
+
+    fn walk_msg(&mut self, prefix: &str, md: &::prost_types::DescriptorProto) {
+        let name = md.name.as_deref().unwrap_or("");
+        let full = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}.{name}")
+        };
+        self.msgs.insert(full.clone(), md.clone());
+        for ext in &md.extension {
+            let ext_name = ext.name.as_deref().unwrap_or("");
+            self.exts.insert(format!("{full}.{ext_name}"), ext.clone());
+        }
+        for nested in &md.nested_type {
+            self.walk_msg(&full, nested);
+        }
+    }
+}
+
+fn to_proto_field_path(
+    elems: &[::easyvalidate_runtime::FieldPathElement],
+) -> buf::validate::FieldPath {
+    let mut out = Vec::with_capacity(elems.len());
+    for el in elems {
+        let subscript = match &el.subscript {
+            ::easyvalidate_runtime::Subscript::None => None,
+            ::easyvalidate_runtime::Subscript::Index(v) => {
+                Some(buf::validate::field_path_element::Subscript::Index(*v))
+            }
+            ::easyvalidate_runtime::Subscript::BoolKey(v) => {
+                Some(buf::validate::field_path_element::Subscript::BoolKey(*v))
+            }
+            ::easyvalidate_runtime::Subscript::IntKey(v) => {
+                Some(buf::validate::field_path_element::Subscript::IntKey(*v))
+            }
+            ::easyvalidate_runtime::Subscript::UintKey(v) => {
+                Some(buf::validate::field_path_element::Subscript::UintKey(*v))
+            }
+            ::easyvalidate_runtime::Subscript::StringKey(v) => {
+                Some(buf::validate::field_path_element::Subscript::StringKey(v.clone()))
+            }
+        };
+        let has_sub = subscript.is_some();
+        out.push(buf::validate::FieldPathElement {
+            field_number: (el.field_number != 0).then_some(el.field_number),
+            field_name: Some(el.field_name.clone()),
+            field_type: (el.field_type != 0).then_some(el.field_type),
+            key_type: (has_sub && el.key_type != 0).then_some(el.key_type),
+            value_type: (has_sub && el.value_type != 0).then_some(el.value_type),
+            subscript,
+        });
+    }
+    buf::validate::FieldPath { elements: out }
+}
+
+fn unmarshal_rule_path(
+    rule_path: &str,
+    index: &DescriptorIndex,
+) -> Option<buf::validate::FieldPath> {
+    let mut elements = Vec::new();
+    let mut cur_msg = index.msgs.get("buf.validate.FieldRules");
+    let mut rem = rule_path;
+
+    while !rem.is_empty() {
+        let (seg, is_ext) = if let Some(after_open) = rem.strip_prefix('[') {
+            let end = after_open.find(']')?;
+            let s = &after_open[..end];
+            let rest = &after_open[end + 1..];
+            rem = rest.strip_prefix('.').unwrap_or(rest);
+            (s, true)
+        } else if let Some((head, tail)) = rem.split_once('.') {
+            rem = tail;
+            (head, false)
+        } else {
+            let s = rem;
+            rem = "";
+            (s, false)
+        };
+
+        if is_ext {
+            let ext = index.exts.get(seg)?;
+            elements.push(buf::validate::FieldPathElement {
+                field_number: ext.number,
+                field_name: Some(format!("[{seg}]")),
+                field_type: ext.r#type,
+                key_type: None,
+                value_type: None,
+                subscript: None,
+            });
+            if let Some(tn) = ext.type_name.as_deref() {
+                cur_msg = index.msgs.get(tn.trim_start_matches('.'));
+            }
+            continue;
+        }
+
+        let (field_seg, idx_val) = if let Some(lb) = seg.find('[') {
+            if seg.ends_with(']') {
+                let idx = seg[lb + 1..seg.len() - 1].parse::<u64>().ok()?;
+                (&seg[..lb], Some(idx))
+            } else {
+                (seg, None)
+            }
+        } else {
+            (seg, None)
+        };
+
+        let msg = cur_msg?;
+        let field = msg
+            .field
+            .iter()
+            .find(|f| f.name.as_deref() == Some(field_seg))?;
+        elements.push(buf::validate::FieldPathElement {
+            field_number: field.number,
+            field_name: field.name.clone(),
+            field_type: field.r#type,
+            key_type: None,
+            value_type: None,
+            subscript: idx_val.map(buf::validate::field_path_element::Subscript::Index),
+        });
+        if let Some(tn) = field.type_name.as_deref() {
+            cur_msg = index.msgs.get(tn.trim_start_matches('.'));
+        }
+    }
+
+    Some(buf::validate::FieldPath { elements })
+}
+
+fn run_msg<M>(
+    raw: &[u8],
+) -> Result<Result<(), ::easyvalidate_runtime::ValidationError>, ::prost::DecodeError>
+where
+    M: ::prost::Message + Default + ::easyvalidate_runtime::Validatable,
+{
+    let msg = M::decode(raw)?;
+    Ok(msg.validate_all())
+}
+
+fn run_case(
+    type_url: &str,
+    raw: &[u8],
+    index: &DescriptorIndex,
+) -> buf::validate::conformance::harness::TestResult {
+    use buf::validate::conformance::harness::{TestResult, test_result};
+
+    let full_name = type_url
+        .rsplit_once('/')
+        .map_or(type_url, |(_, suffix)| suffix);
+
+    if let Some(comp_err) = lookup_compile_error(full_name) {
+        return TestResult {
+            result: Some(test_result::Result::CompilationError(comp_err.to_string())),
+        };
+    }
+    if full_name == "google.protobuf.Any" {
+        return TestResult {
+            result: Some(test_result::Result::Success(true)),
+        };
+    }
+
+    let Some(decoded) = dispatch_case(full_name, raw) else {
+        return TestResult {
+            result: Some(test_result::Result::UnexpectedError(format!(
+                "unknown message type: {full_name}"
+            ))),
+        };
+    };
+
+    let val_res = match decoded {
+        Ok(res) => res,
+        Err(err) => {
+            return TestResult {
+                result: Some(test_result::Result::UnexpectedError(format!(
+                    "unmarshal case: {err}"
+                ))),
+            };
+        }
+    };
+
+    match val_res {
+        Ok(()) => TestResult {
+            result: Some(test_result::Result::Success(true)),
+        },
+        Err(err) => {
+            if let Some(rt) = err.runtime_error {
+                return TestResult {
+                    result: Some(test_result::Result::RuntimeError(rt.message)),
+                };
+            }
+            let mut violations = Vec::with_capacity(err.violations.len());
+            for v in err.violations {
+                violations.push(buf::validate::Violation {
+                    field: (!v.field_path.is_empty()).then(|| to_proto_field_path(&v.field_path)),
+                    rule: (!v.rule_path.is_empty())
+                        .then(|| unmarshal_rule_path(&v.rule_path, index))
+                        .flatten(),
+                    rule_id: Some(v.rule_id),
+                    message: Some(v.message),
+                    for_key: v.for_key.then_some(true),
+                });
+            }
+            TestResult {
+                result: Some(test_result::Result::ValidationError(
+                    buf::validate::Violations { violations },
+                )),
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut input = Vec::new();
+    ::std::io::stdin()
+        .read_to_end(&mut input)
+        .expect("read stdin");
+
+    let req = buf::validate::conformance::harness::TestConformanceRequest::decode(input.as_slice())
+        .expect("decode TestConformanceRequest");
+    let static_fds = ::prost_types::FileDescriptorSet::decode(FDS_STATIC).ok();
+    let index = DescriptorIndex::from_fdsets(static_fds.as_ref(), req.fdset.as_ref());
+
+    let mut results = HashMap::with_capacity(req.cases.len());
+    for (case_name, any_msg) in req.cases {
+        let res = run_case(&any_msg.type_url, &any_msg.value, &index);
+        results.insert(case_name, res);
+    }
+
+    let resp = buf::validate::conformance::harness::TestConformanceResponse { results };
+    let out = resp.encode_to_vec();
+    ::std::io::stdout()
+        .write_all(&out)
+        .expect("write stdout");
+}

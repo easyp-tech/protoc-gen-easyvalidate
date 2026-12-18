@@ -1,0 +1,20 @@
+[package]
+name = "easyvalidate-runtime"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Zero-allocation runtime support library for protoc-gen-easyvalidate Rust validators (prost + tonic)."
+license = "Apache-2.0"
+repository = "https://github.com/easyp-tech/protoc-gen-easyvalidate"
+keywords = ["protobuf", "prost", "validation", "protovalidate", "tonic"]
+categories = ["encoding", "data-structures"]
+
+[features]
+default = []
+tonic = ["dep:tonic"]
+
+[dependencies]
+prost = "0.14"
+prost-types = "0.14"
+regex = "1"
+tonic = { version = "0.14", default-features = false, optional = true }

@@ -4,7 +4,7 @@ BIN_DIR := .tmp/bin
 LINT_MODULES := . valir validateruntime compat benchmarks examples/basic_go testdata/compat/v0.1.0
 VULN_MODULES := . valir validateruntime
 
-.PHONY: build lint vuln test test-opaque conformance conformance-python conformance-typescript conformance-java conformance-kotlin conformance-wave1 clean
+.PHONY: build lint vuln test test-opaque conformance conformance-python conformance-typescript conformance-java conformance-kotlin conformance-wave1 conformance-swift conformance-dart conformance-rust conformance-wave2 clean
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -108,6 +108,44 @@ conformance-kotlin: $(BIN_DIR)/protovalidate-conformance
 		$(CURDIR)/$(BIN_DIR)/conformance-executor-kotlin
 
 conformance-wave1: conformance-python conformance-typescript conformance-java conformance-kotlin
+
+conformance-swift: $(BIN_DIR)/protovalidate-conformance
+	go run ./tools/conformance/genconformance \
+		-lang=swift \
+		-pv-dir $(PROTOVALIDATE_DIR) \
+		-out-dir .tmp/conformance-swift \
+		-repo-root $(CURDIR)
+	$(BIN_DIR)/protovalidate-conformance \
+		--strict_error \
+		--expected_failures=tools/conformance/expected_failures.yaml \
+		--report_json=.tmp/conformance-report-swift.json \
+		$(CURDIR)/$(BIN_DIR)/conformance-executor-swift
+
+conformance-dart: $(BIN_DIR)/protovalidate-conformance
+	go run ./tools/conformance/genconformance \
+		-lang=dart \
+		-pv-dir $(PROTOVALIDATE_DIR) \
+		-out-dir .tmp/conformance-dart \
+		-repo-root $(CURDIR)
+	$(BIN_DIR)/protovalidate-conformance \
+		--strict_error \
+		--expected_failures=tools/conformance/expected_failures.yaml \
+		--report_json=.tmp/conformance-report-dart.json \
+		$(CURDIR)/$(BIN_DIR)/conformance-executor-dart
+
+conformance-rust: $(BIN_DIR)/protovalidate-conformance
+	go run ./tools/conformance/genconformance \
+		-lang=rust \
+		-pv-dir $(PROTOVALIDATE_DIR) \
+		-out-dir .tmp/conformance-rust \
+		-repo-root $(CURDIR)
+	$(BIN_DIR)/protovalidate-conformance \
+		--strict_error \
+		--expected_failures=tools/conformance/expected_failures.yaml \
+		--report_json=.tmp/conformance-report-rust.json \
+		$(CURDIR)/$(BIN_DIR)/conformance-executor-rust
+
+conformance-wave2: conformance-swift conformance-dart conformance-rust
 
 clean:
 	rm -rf .tmp

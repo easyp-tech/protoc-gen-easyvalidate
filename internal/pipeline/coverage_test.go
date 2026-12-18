@@ -166,7 +166,7 @@ message KitchenSink {
 		"emit_empty=notabool",
 		"compat_pgv=notabool",
 		"unique_codes=bogus",
-		"lang=rust",
+		"lang=bogus",
 	} {
 		badReq := &pluginpb.CodeGeneratorRequest{Parameter: new(badParam)}
 		if r := pipeline.Run(badReq); r.GetError() == "" {

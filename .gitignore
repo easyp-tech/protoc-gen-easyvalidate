@@ -1,5 +1,6 @@
 .DS_Store
 bin/
+!benchmarks/dart/bin/
 dist/
 .tmp/
 *.out
@@ -21,6 +22,9 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .build/
+.swiftpm/
 .dart_tool/
+pubspec.lock
 target/
+Cargo.lock
 obj/

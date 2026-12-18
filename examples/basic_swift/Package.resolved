@@ -1,0 +1,15 @@
+{
+  "originHash" : "03f58ac0ebaaf3d083f858ede2f079d70f77e41789504de76dd522a377e5de72",
+  "pins" : [
+    {
+      "identity" : "swift-protobuf",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-protobuf.git",
+      "state" : {
+        "revision" : "d872f9c7082449ce9319f7c427afc411422be4de",
+        "version" : "1.44.0"
+      }
+    }
+  ],
+  "version" : 3
+}

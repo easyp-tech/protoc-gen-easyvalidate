@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package custom_prefix.v1;
+
+option swift_prefix = "CPX";
+
+import "val/v1/val.proto";
+
+message InternalItem {
+  string sku = 1 [(val.v1.field) = {
+    required: true
+    code: "SKU_INVALID"
+    string: {pattern: "^[A-Z]{3}-[0-9]{4}$"}
+  }];
+  int32 count = 2 [(val.v1.field).int32.gt = 0];
+}
+
+// Message without rules — omitted when emit_empty=false.
+message UnusedAuditNote {
+  string note = 1;
+}

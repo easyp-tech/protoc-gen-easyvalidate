@@ -74,10 +74,10 @@ func TestNormalizeLang(t *testing.T) {
 	}
 }
 
-func TestDefaultRegistryWave1(t *testing.T) {
+func TestDefaultRegistryWave2(t *testing.T) {
 	t.Parallel()
 
-	wantLangs := []string{"java", "kotlin", "python", "typescript"}
+	wantLangs := []string{"dart", "java", "kotlin", "python", "rust", "swift", "typescript"}
 	if langs := SupportedLanguages(); !slices.Equal(langs, wantLangs) {
 		t.Fatalf("SupportedLanguages() = %v, want %v", langs, wantLangs)
 	}
@@ -94,6 +94,10 @@ func TestDefaultRegistryWave1(t *testing.T) {
 		{query: "java", wantLang: "java"},
 		{query: "kotlin", wantLang: "kotlin"},
 		{query: "kt", wantLang: "kotlin"},
+		{query: "swift", wantLang: "swift"},
+		{query: "dart", wantLang: "dart"},
+		{query: "rust", wantLang: "rust"},
+		{query: "rs", wantLang: "rust"},
 	}
 	for _, tc := range cases {
 		if !reg.Has(tc.query) {
@@ -111,8 +115,8 @@ func TestDefaultRegistryWave1(t *testing.T) {
 		}
 	}
 
-	if _, err := Lookup("rust"); !errors.Is(err, ErrBundleNotFound) {
-		t.Fatalf("Lookup(rust) error = %v, want ErrBundleNotFound", err)
+	if _, err := Lookup("cobol"); !errors.Is(err, ErrBundleNotFound) {
+		t.Fatalf("Lookup(cobol) error = %v, want ErrBundleNotFound", err)
 	}
 	if _, err := Lookup("   "); !errors.Is(err, ErrInvalidLang) {
 		t.Fatalf("Lookup(empty) error = %v, want ErrInvalidLang", err)
