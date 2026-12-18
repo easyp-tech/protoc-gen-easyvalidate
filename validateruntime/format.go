@@ -5,281 +5,286 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
-// UTF8Len returns the number of Unicode code points (runes) in s (0 allocs).
-func UTF8Len(s string) uint64 {
-	return uint64(utf8.RuneCountInString(s))
+// UTF8Len returns the number of Unicode code points (runes) in str (0 allocs).
+func UTF8Len(str string) uint64 {
+	return uint64(max(0, utf8.RuneCountInString(str)))
 }
 
-// IsValidUTF8 reports whether b consists entirely of valid UTF-8 runes (0 allocs).
-func IsValidUTF8(b []byte) bool {
-	return utf8.Valid(b)
+// IsValidUTF8 reports whether raw consists entirely of valid UTF-8 runes (0 allocs).
+func IsValidUTF8(raw []byte) bool {
+	return utf8.Valid(raw)
 }
 
 // IsUUID validates standard canonical 36-byte hyphenated UUID (8-4-4-4-12 hex, 0 allocs).
-func IsUUID(s string) bool {
-	if len(s) != 36 {
+func IsUUID(str string) bool {
+	if len(str) != 36 {
 		return false
 	}
-	for i := 0; i < 36; i++ {
-		c := s[i]
-		switch i {
+	for idx := range 36 {
+		ch := str[idx]
+		switch idx {
 		case 8, 13, 18, 23:
-			if c != '-' {
+			if ch != '-' {
 				return false
 			}
 		default:
-			if !isHexDigit(c) {
+			if !isHexDigit(ch) {
 				return false
 			}
 		}
 	}
+
 	return true
 }
 
 // IsTUUID validates trimmed 32-char hexadecimal UUID without hyphens (0 allocs).
-func IsTUUID(s string) bool {
-	if len(s) != 32 {
+func IsTUUID(str string) bool {
+	if len(str) != 32 {
 		return false
 	}
-	for i := 0; i < 32; i++ {
-		if !isHexDigit(s[i]) {
+	for idx := range 32 {
+		if !isHexDigit(str[idx]) {
 			return false
 		}
 	}
+
 	return true
 }
 
 // IsUUIDBytes validates a 16-byte raw binary UUID (0 allocs).
-func IsUUIDBytes(b []byte) bool {
-	return len(b) == 16
+func IsUUIDBytes(raw []byte) bool {
+	return len(raw) == 16
 }
 
 // IsULID validates a 26-char Crockford Base32 ULID with timestamp <= 7ZZZZZZZZZ (0 allocs).
-func IsULID(s string) bool {
-	if len(s) != 26 {
+func IsULID(str string) bool {
+	if len(str) != 26 {
 		return false
 	}
 	// First character must be '0'..'7' so 48-bit timestamp does not overflow.
-	if s[0] < '0' || s[0] > '7' {
+	if str[0] < '0' || str[0] > '7' {
 		return false
 	}
-	for i := 0; i < 26; i++ {
-		if !isCrockfordBase32(s[i]) {
+	for idx := range 26 {
+		if !isCrockfordBase32(str[idx]) {
 			return false
 		}
 	}
+
 	return true
 }
 
-func isCrockfordBase32(c byte) bool {
-	if c >= '0' && c <= '9' {
+func isCrockfordBase32(ch byte) bool {
+	if isASCIIDigit(ch) {
 		return true
 	}
-	if c >= 'a' && c <= 'z' {
-		c -= 'a' - 'A'
+	if ch >= 'a' && ch <= 'z' {
+		ch -= 'a' - 'A'
 	}
-	if c < 'A' || c > 'Z' {
+	if ch < 'A' || ch > 'Z' {
 		return false
 	}
-	return c != 'I' && c != 'L' && c != 'O' && c != 'U'
+
+	return ch != 'I' && ch != 'L' && ch != 'O' && ch != 'U'
 }
 
-func isHexDigit(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+func isASCIIAlpha(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
 }
 
-// IsIP validates an IPv4 or IPv6 address (strictly rejecting zone IDs, 0 allocs).
-func IsIP(s string) bool {
-	return IsIPv4(s) || IsIPv6(s)
+func isASCIIDigit(ch byte) bool {
+	return ch >= '0' && ch <= '9'
+}
+
+func isHexDigit(ch byte) bool {
+	return isASCIIDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+}
+
+// IsIP validates an IPv4 or IPv6 address (0 allocs).
+func IsIP(str string) bool {
+	return IsIPv4(str) || IsIPv6(str)
 }
 
 // IsIPv4 validates dotted-quad IPv4 without leading zeros or zone IDs (0 allocs).
-func IsIPv4(s string) bool {
-	addr, err := netip.ParseAddr(s)
+func IsIPv4(str string) bool {
+	addr, err := netip.ParseAddr(str)
+
 	return err == nil && addr.Is4() && addr.Zone() == ""
 }
 
 // IsIPv6 validates IPv6 address (allowing standard forms and non-empty non-NUL zone IDs, 0 allocs).
-func IsIPv6(s string) bool {
-	if len(s) == 0 {
+func IsIPv6(str string) bool {
+	if len(str) == 0 {
 		return false
 	}
-	if idx := strings.IndexByte(s, '%'); idx >= 0 {
-		if idx == len(s)-1 {
+	if idx := strings.IndexByte(str, '%'); idx >= 0 {
+		if idx == len(str)-1 || strings.IndexByte(str[idx+1:], 0x00) >= 0 {
 			return false
 		}
-		for i := idx + 1; i < len(s); i++ {
-			if s[i] == 0x00 {
-				return false
-			}
-		}
 	}
-	addr, err := netip.ParseAddr(s)
+	addr, err := netip.ParseAddr(str)
+
 	return err == nil && addr.Is6()
 }
 
 // IsIPVersion validates IP string with optional version (0 = any, 4 = IPv4, 6 = IPv6).
-func IsIPVersion(s string, ver int64) bool {
+func IsIPVersion(str string, ver int64) bool {
 	switch ver {
 	case 0:
-		return IsIP(s)
+		return IsIP(str)
 	case 4:
-		return IsIPv4(s)
+		return IsIPv4(str)
 	case 6:
-		return IsIPv6(s)
+		return IsIPv6(str)
 	default:
 		return false
 	}
 }
 
 // IsIPBytes validates raw 4-byte or 16-byte IP slices (0 allocs).
-func IsIPBytes(b []byte) bool   { return len(b) == 4 || len(b) == 16 }
-func IsIPv4Bytes(b []byte) bool { return len(b) == 4 }
-func IsIPv6Bytes(b []byte) bool { return len(b) == 16 }
+func IsIPBytes(raw []byte) bool   { return len(raw) == 4 || len(raw) == 16 }
+func IsIPv4Bytes(raw []byte) bool { return len(raw) == 4 }
+func IsIPv6Bytes(raw []byte) bool { return len(raw) == 16 }
 
 // IsIPWithPrefixLen validates an IP address with CIDR prefix length (host bits may be non-zero).
-func IsIPWithPrefixLen(s string) bool {
-	return IsIPPrefixCheck(s, 0, false)
-}
-
-func IsIPv4WithPrefixLen(s string) bool {
-	return IsIPPrefixCheck(s, 4, false)
-}
-
-func IsIPv6WithPrefixLen(s string) bool {
-	return IsIPPrefixCheck(s, 6, false)
-}
+func IsIPWithPrefixLen(str string) bool   { return IsIPPrefixCheck(str, 0, false) }
+func IsIPv4WithPrefixLen(str string) bool { return IsIPPrefixCheck(str, 4, false) }
+func IsIPv6WithPrefixLen(str string) bool { return IsIPPrefixCheck(str, 6, false) }
 
 // IsIPPrefix validates a canonical network prefix (all host bits must be zero).
-func IsIPPrefix(s string) bool   { return IsIPPrefixCheck(s, 0, true) }
-func IsIPv4Prefix(s string) bool { return IsIPPrefixCheck(s, 4, true) }
-func IsIPv6Prefix(s string) bool { return IsIPPrefixCheck(s, 6, true) }
+func IsIPPrefix(str string) bool   { return IsIPPrefixCheck(str, 0, true) }
+func IsIPv4Prefix(str string) bool { return IsIPPrefixCheck(str, 4, true) }
+func IsIPv6Prefix(str string) bool { return IsIPPrefixCheck(str, 6, true) }
 
 // IsIPPrefixCheck implements protovalidate's isIpPrefix(version, strict) semantics (0 allocs).
-func IsIPPrefixCheck(s string, ver int64, strict bool) bool {
-	if strings.ContainsRune(s, '%') {
+func IsIPPrefixCheck(str string, ver int64, strict bool) bool {
+	if strings.ContainsRune(str, '%') {
 		return false
 	}
-	p, err := netip.ParsePrefix(s)
-	if err != nil {
+	pfx, err := netip.ParsePrefix(str)
+	if err != nil || !matchesIPVersion(pfx.Addr(), ver) {
 		return false
 	}
+
+	return !strict || pfx.Masked() == pfx
+}
+
+func matchesIPVersion(addr netip.Addr, ver int64) bool {
 	switch ver {
 	case 0:
+		return true
 	case 4:
-		if !p.Addr().Is4() {
-			return false
-		}
+		return addr.Is4()
 	case 6:
-		if !p.Addr().Is6() {
-			return false
-		}
+		return addr.Is6()
 	default:
 		return false
 	}
-	if strict && p.Masked() != p {
-		return false
-	}
-	return true
 }
 
 // IsHostname validates RFC 1034 / protovalidate hostnames (0 allocs).
 // Max 253 chars (excluding optional single trailing dot); labels 1..63 ASCII alnum/hyphen;
 // final label must not be all digits.
-func IsHostname(s string) bool {
-	if len(s) == 0 {
+func IsHostname(str string) bool {
+	if len(str) == 0 {
 		return false
 	}
-	if s[len(s)-1] == '.' {
-		s = s[:len(s)-1]
+	if str[len(str)-1] == '.' {
+		str = str[:len(str)-1]
 	}
-	if len(s) == 0 || len(s) > 253 {
+	if len(str) == 0 || len(str) > 253 {
 		return false
 	}
+
+	return validateDomainLabels(str, true)
+}
+
+func validateDomainLabels(str string, rejectAllDigitsLast bool) bool {
 	allDigitsLast := true
 	labelLen := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '.' {
-			if labelLen == 0 || labelLen > 63 || s[i-1] == '-' {
+	for idx := range len(str) {
+		ch := str[idx]
+		if ch == '.' {
+			if !isValidLabelEnd(labelLen, str, idx) {
 				return false
 			}
 			labelLen = 0
 			allDigitsLast = true
+
 			continue
 		}
-		if labelLen == 0 && c == '-' {
+		if !isValidLabelChar(ch, labelLen == 0) {
 			return false
 		}
-		isDig := c >= '0' && c <= '9'
-		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-		if !isDig && !isAlpha && c != '-' {
-			return false
-		}
-		if !isDig {
+		if !isASCIIDigit(ch) {
 			allDigitsLast = false
 		}
 		labelLen++
 	}
-	if labelLen == 0 || labelLen > 63 || s[len(s)-1] == '-' {
+	if !isValidLabelEnd(labelLen, str, len(str)) {
 		return false
 	}
-	return !allDigitsLast
+
+	return !rejectAllDigitsLast || !allDigitsLast
+}
+
+func isValidLabelEnd(labelLen int, str string, endIdx int) bool {
+	return labelLen > 0 && labelLen <= 63 && str[endIdx-1] != '-'
+}
+
+func isValidLabelChar(ch byte, isFirst bool) bool {
+	if isFirst && ch == '-' {
+		return false
+	}
+
+	return isASCIIDigit(ch) || isASCIIAlpha(ch) || ch == '-'
 }
 
 // IsAddress validates either a valid hostname or a valid IP address (0 allocs).
-func IsAddress(s string) bool {
-	return IsIP(s) || IsHostname(s)
+func IsAddress(str string) bool {
+	return IsIP(str) || IsHostname(str)
 }
 
 // IsHostAndPort validates host:port or host (when portRequired is false) per protovalidate (0 allocs).
-func IsHostAndPort(s string, portRequired bool) bool {
-	if len(s) == 0 {
+func IsHostAndPort(str string, portRequired bool) bool {
+	if len(str) == 0 {
 		return false
 	}
-	var host, port string
-	hasPort := false
-	if s[0] == '[' {
-		closeIdx := strings.LastIndexByte(s, ']')
-		if closeIdx < 0 {
-			return false
-		}
-		host = s[1:closeIdx]
-		if !IsIPv6(host) {
-			return false
-		}
-		rest := s[closeIdx+1:]
-		if rest == "" {
-			return !portRequired
-		}
-		if rest[0] != ':' {
-			return false
-		}
-		port = rest[1:]
-		hasPort = true
-	} else {
-		colon := strings.LastIndexByte(s, ':')
-		if colon < 0 {
-			if portRequired {
-				return false
-			}
-			return IsHostname(s) || IsIPv4(s)
-		}
-		host = s[:colon]
-		port = s[colon+1:]
-		hasPort = true
-		if !IsHostname(host) && !IsIPv4(host) {
-			return false
-		}
+	if str[0] == '[' {
+		return isBracketedHostAndPort(str, portRequired)
 	}
-	if !hasPort {
+	colon := strings.LastIndexByte(str, ':')
+	if colon < 0 {
+		return !portRequired && (IsHostname(str) || IsIPv4(str))
+	}
+	host, port := str[:colon], str[colon+1:]
+
+	return (IsHostname(host) || IsIPv4(host)) && isValidPortNumber(port)
+}
+
+func isBracketedHostAndPort(str string, portRequired bool) bool {
+	closeIdx := strings.LastIndexByte(str, ']')
+	if closeIdx < 0 || !IsIPv6(str[1:closeIdx]) {
+		return false
+	}
+	rest := str[closeIdx+1:]
+	if rest == "" {
 		return !portRequired
 	}
+	if rest[0] != ':' {
+		return false
+	}
+
+	return isValidPortNumber(rest[1:])
+}
+
+func isValidPortNumber(port string) bool {
 	if len(port) == 0 || len(port) > 5 {
 		return false
 	}
@@ -287,77 +292,59 @@ func IsHostAndPort(s string, portRequired bool) bool {
 		return false
 	}
 	var val uint64
-	for i := 0; i < len(port); i++ {
-		if port[i] < '0' || port[i] > '9' {
+	for idx := range len(port) {
+		if !isASCIIDigit(port[idx]) {
 			return false
 		}
-		val = val*10 + uint64(port[i]-'0')
+		val = val*10 + uint64(port[idx]-'0')
 	}
+
 	return val <= 65535
 }
 
 // IsEmail validates an email address per WHATWG HTML5 / protovalidate rules (0 allocs).
-func IsEmail(s string) bool {
-	if len(s) == 0 {
+func IsEmail(str string) bool {
+	if len(str) == 0 {
 		return false
 	}
-	at := strings.IndexByte(s, '@')
-	if at <= 0 || at == len(s)-1 || strings.IndexByte(s[at+1:], '@') >= 0 {
+	at := strings.IndexByte(str, '@')
+	if at <= 0 || at == len(str)-1 || strings.IndexByte(str[at+1:], '@') >= 0 {
 		return false
 	}
-	local := s[:at]
-	domain := s[at+1:]
-	if !isEmailLocal(local) {
+	if !isEmailLocal(str[:at]) {
 		return false
 	}
-	return isHTML5EmailDomain(domain)
+
+	return isHTML5EmailDomain(str[at+1:])
 }
 
-func isEmailLocal(s string) bool {
-	if len(s) == 0 {
+func isEmailLocal(str string) bool {
+	if len(str) == 0 {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c != '.' && !isEmailAText(c) {
+	for idx := range len(str) {
+		ch := str[idx]
+		if ch != '.' && !isEmailAText(ch) {
 			return false
 		}
 	}
+
 	return true
 }
 
-func isHTML5EmailDomain(s string) bool {
-	if len(s) == 0 || s[len(s)-1] == '.' {
+func isHTML5EmailDomain(str string) bool {
+	if len(str) == 0 || str[len(str)-1] == '.' {
 		return false
 	}
-	labelLen := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '.' {
-			if labelLen == 0 || labelLen > 63 || s[i-1] == '-' {
-				return false
-			}
-			labelLen = 0
-			continue
-		}
-		if labelLen == 0 && c == '-' {
-			return false
-		}
-		isDig := c >= '0' && c <= '9'
-		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-		if !isDig && !isAlpha && c != '-' {
-			return false
-		}
-		labelLen++
-	}
-	return labelLen > 0 && labelLen <= 63 && s[len(s)-1] != '-'
+
+	return validateDomainLabels(str, false)
 }
 
-func isEmailAText(c byte) bool {
-	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+func isEmailAText(ch byte) bool {
+	if isASCIIAlpha(ch) || isASCIIDigit(ch) {
 		return true
 	}
-	switch c {
+	switch ch {
 	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '/', '=', '?', '^', '_', '`', '{', '|', '}', '~':
 		return true
 	default:
@@ -366,55 +353,65 @@ func isEmailAText(c byte) bool {
 }
 
 // IsURI validates an RFC 3986 absolute URI (scheme ":" hier-part [ "?" query ] [ "#" fragment ], 0 allocs).
-func IsURI(s string) bool {
-	if len(s) == 0 {
+func IsURI(str string) bool {
+	if len(str) == 0 {
 		return false
 	}
-	colon := strings.IndexByte(s, ':')
-	if colon <= 0 {
+	colon := strings.IndexByte(str, ':')
+	if colon <= 0 || !isURIScheme(str[:colon]) {
 		return false
 	}
-	if !isURIScheme(s[:colon]) {
-		return false
-	}
-	return validateURIRemainder(s[colon+1:])
+
+	return validateURIRemainder(str[colon+1:])
 }
 
 // IsURIRef validates an RFC 3986 URI reference (absolute URI or relative-ref, 0 allocs).
-func IsURIRef(s string) bool {
-	if len(s) == 0 {
+func IsURIRef(str string) bool {
+	if len(str) == 0 {
 		return true
 	}
-	colon := strings.IndexByte(s, ':')
-	slash := strings.IndexByte(s, '/')
-	qmark := strings.IndexByte(s, '?')
-	hash := strings.IndexByte(s, '#')
-	if colon >= 0 && (slash < 0 || colon < slash) && (qmark < 0 || colon < qmark) && (hash < 0 || colon < hash) {
+	if colon, hasPrefixColon := leadingSchemeColon(str); hasPrefixColon {
 		// In RFC 3986, a ':' before the first '/', '?', or '#' MUST terminate a valid scheme;
 		// path-noscheme cannot contain ':' in its first segment.
-		if colon == 0 || !isURIScheme(s[:colon]) {
+		if colon == 0 || !isURIScheme(str[:colon]) {
 			return false
 		}
-		return validateURIRemainder(s[colon+1:])
+
+		return validateURIRemainder(str[colon+1:])
 	}
-	return validateURIRemainder(s)
+
+	return validateURIRemainder(str)
 }
 
-func isURIScheme(s string) bool {
-	if len(s) == 0 {
+func leadingSchemeColon(str string) (int, bool) {
+	colon := strings.IndexByte(str, ':')
+	if colon < 0 {
+		return -1, false
+	}
+	for _, delim := range [...]byte{'/', '?', '#'} {
+		if pos := strings.IndexByte(str, delim); pos >= 0 && pos < colon {
+			return -1, false
+		}
+	}
+
+	return colon, true
+}
+
+func isURIScheme(str string) bool {
+	if len(str) == 0 || !isASCIIAlpha(str[0]) {
 		return false
 	}
-	c0 := s[0]
-	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+	for idx := 1; idx < len(str); idx++ {
+		if !isURISchemeChar(str[idx]) {
 			return false
 		}
 	}
+
 	return true
+}
+
+func isURISchemeChar(ch byte) bool {
+	return isASCIIAlpha(ch) || isASCIIDigit(ch) || ch == '+' || ch == '-' || ch == '.'
 }
 
 func validateURIRemainder(rest string) bool {
@@ -426,28 +423,28 @@ func validateURIRemainder(rest string) bool {
 		rest = rest[:hash]
 	}
 	// Split query.
-	if q := strings.IndexByte(rest, '?'); q >= 0 {
-		if !isValidQueryOrFrag(rest[q+1:]) {
+	if qmark := strings.IndexByte(rest, '?'); qmark >= 0 {
+		if !isValidQueryOrFrag(rest[qmark+1:]) {
 			return false
 		}
-		rest = rest[:q]
+		rest = rest[:qmark]
 	}
 	// Optional authority.
 	if strings.HasPrefix(rest, "//") {
 		rest = rest[2:]
 		authEnd := strings.IndexByte(rest, '/')
-		var auth, path string
+		auth, path := rest, ""
 		if authEnd >= 0 {
 			auth = rest[:authEnd]
 			path = rest[authEnd:]
-		} else {
-			auth = rest
 		}
 		if !isValidURIAuthority(auth) {
 			return false
 		}
+
 		return isValidURIPath(path)
 	}
+
 	return isValidURIPath(rest)
 }
 
@@ -461,250 +458,270 @@ func isValidURIAuthority(auth string) bool {
 	if len(auth) == 0 {
 		return true
 	}
-	var host, port string
+	port, ok := parseURIAuthorityHost(auth)
+	if !ok {
+		return false
+	}
+
+	return isAllASCIIDigits(port)
+}
+
+func parseURIAuthorityHost(auth string) (string, bool) {
 	if auth[0] == '[' {
 		closeIdx := strings.IndexByte(auth, ']')
-		if closeIdx < 0 {
-			return false
-		}
-		host = auth[1:closeIdx]
-		if !isValidIPLiteral(host) {
-			return false
+		if closeIdx < 0 || !isValidIPLiteral(auth[1:closeIdx]) {
+			return "", false
 		}
 		rem := auth[closeIdx+1:]
-		if rem != "" {
-			if rem[0] != ':' {
-				return false
-			}
-			port = rem[1:]
+		if rem == "" {
+			return "", true
 		}
-	} else {
-		if colon := strings.LastIndexByte(auth, ':'); colon >= 0 {
-			host = auth[:colon]
-			port = auth[colon+1:]
-		} else {
-			host = auth
+		if rem[0] != ':' {
+			return "", false
 		}
-		if !isValidRegName(host) {
+
+		return rem[1:], true
+	}
+	host, port := auth, ""
+	if colon := strings.LastIndexByte(auth, ':'); colon >= 0 {
+		host = auth[:colon]
+		port = auth[colon+1:]
+	}
+
+	return port, isValidRegName(host)
+}
+
+func isAllASCIIDigits(str string) bool {
+	for idx := range len(str) {
+		if !isASCIIDigit(str[idx]) {
 			return false
 		}
 	}
-	for i := 0; i < len(port); i++ {
-		if port[i] < '0' || port[i] > '9' {
-			return false
-		}
-	}
+
 	return true
 }
 
-func isValidIPLiteral(s string) bool {
-	if len(s) == 0 {
+func isValidIPLiteral(str string) bool {
+	if len(str) == 0 {
 		return false
 	}
 	// IPv6 or IPvFuture (v<hex>.<chars>).
-	if s[0] == 'v' || s[0] == 'V' {
-		dot := strings.IndexByte(s, '.')
-		if dot <= 1 || dot == len(s)-1 {
-			return false
-		}
-		for i := 1; i < dot; i++ {
-			if !isHexDigit(s[i]) {
-				return false
-			}
-		}
-		for i := dot + 1; i < len(s); i++ {
-			c := s[i]
-			if !isURIUnreserved(c) && !isURISubDelim(c) && c != ':' {
-				return false
-			}
-		}
-		return true
+	if str[0] == 'v' || str[0] == 'V' {
+		return isValidIPvFuture(str)
 	}
 	// Handle RFC 6874 %25 zone encoding: raw '%' without %25 is forbidden in URIs,
 	// and zone must be non-empty (unreserved / pct-encoded)+ decoding to valid UTF-8.
-	if pct := strings.IndexByte(s, '%'); pct >= 0 {
-		if !strings.HasPrefix(s[pct:], "%25") {
+	if pct := strings.IndexByte(str, '%'); pct >= 0 {
+		if !strings.HasPrefix(str[pct:], "%25") {
 			return false
 		}
-		zone := s[pct+3:]
+		zone := str[pct+3:]
 		if len(zone) == 0 || !isValidURIZoneID(zone) {
 			return false
 		}
-		addr, err := netip.ParseAddr(s[:pct])
-		return err == nil && addr.Is6() && addr.Zone() == ""
+		str = str[:pct]
 	}
-	addr, err := netip.ParseAddr(s)
+	addr, err := netip.ParseAddr(str)
+
 	return err == nil && addr.Is6() && addr.Zone() == ""
 }
 
-func isValidURIZoneID(s string) bool {
-	var utf8Buf [4]byte
-	utf8Len := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		var decoded byte
-		if c == '%' {
-			if i+2 >= len(s) {
-				return false
-			}
-			hi, ok1 := fromHex(s[i+1])
-			lo, ok2 := fromHex(s[i+2])
-			if !ok1 || !ok2 {
-				return false
-			}
-			decoded = (hi << 4) | lo
-			i += 2
-		} else if isURIUnreserved(c) {
-			decoded = c
-		} else {
-			return false
-		}
-		if !feedUTF8Byte(&utf8Buf, &utf8Len, decoded) {
+func isValidIPvFuture(str string) bool {
+	dot := strings.IndexByte(str, '.')
+	if dot <= 1 || dot == len(str)-1 {
+		return false
+	}
+	for idx := 1; idx < dot; idx++ {
+		if !isHexDigit(str[idx]) {
 			return false
 		}
 	}
-	return utf8Len == 0
-}
+	for idx := dot + 1; idx < len(str); idx++ {
+		ch := str[idx]
+		if !isURIUnreserved(ch) && !isURISubDelim(ch) && ch != ':' {
+			return false
+		}
+	}
 
-func isValidUserInfo(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '%' {
-			if i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2]) {
-				return false
-			}
-			i += 2
-			continue
-		}
-		if !isURIUnreserved(c) && !isURISubDelim(c) && c != ':' {
-			return false
-		}
-	}
 	return true
 }
 
-func isValidRegName(s string) bool {
+func isValidURIZoneID(str string) bool {
+	return validatePctEncodedUTF8(str, isURIUnreserved)
+}
+
+func isValidUserInfo(str string) bool {
+	for idx := 0; idx < len(str); idx++ {
+		ch := str[idx]
+		if ch == '%' {
+			if !hasValidPctHex(str, idx) {
+				return false
+			}
+			idx += 2
+
+			continue
+		}
+		if !isURIUnreserved(ch) && !isURISubDelim(ch) && ch != ':' {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isValidRegName(str string) bool {
+	return validatePctEncodedUTF8(str, isRegNameChar)
+}
+
+func isRegNameChar(ch byte) bool {
+	return isURIUnreserved(ch) || isURISubDelim(ch)
+}
+
+func validatePctEncodedUTF8(str string, allowRaw func(byte) bool) bool {
 	var utf8Buf [4]byte
 	utf8Len := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	for idx := 0; idx < len(str); idx++ {
+		ch := str[idx]
 		var decoded byte
-		if c == '%' {
-			if i+2 >= len(s) {
+		switch {
+		case ch == '%':
+			val, ok := decodePctByte(str, idx)
+			if !ok {
 				return false
 			}
-			hi, ok1 := fromHex(s[i+1])
-			lo, ok2 := fromHex(s[i+2])
-			if !ok1 || !ok2 {
-				return false
-			}
-			decoded = (hi << 4) | lo
-			i += 2
-		} else if isURIUnreserved(c) || isURISubDelim(c) {
-			decoded = c
-		} else {
+			decoded = val
+			idx += 2
+		case allowRaw(ch):
+			decoded = ch
+		default:
 			return false
 		}
 		if !feedUTF8Byte(&utf8Buf, &utf8Len, decoded) {
 			return false
 		}
 	}
+
 	return utf8Len == 0
 }
 
-func fromHex(c byte) (byte, bool) {
+func hasValidPctHex(str string, idx int) bool {
+	return idx+2 < len(str) && isHexDigit(str[idx+1]) && isHexDigit(str[idx+2])
+}
+
+func decodePctByte(str string, idx int) (byte, bool) {
+	if idx+2 >= len(str) {
+		return 0, false
+	}
+	hi, ok1 := fromHex(str[idx+1])
+	lo, ok2 := fromHex(str[idx+2])
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+
+	return (hi << 4) | lo, true
+}
+
+func fromHex(ch byte) (byte, bool) {
 	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
+	case ch >= '0' && ch <= '9':
+		return ch - '0', true
+	case ch >= 'a' && ch <= 'f':
+		return ch - 'a' + 10, true
+	case ch >= 'A' && ch <= 'F':
+		return ch - 'A' + 10, true
 	default:
 		return 0, false
 	}
 }
 
 // feedUTF8Byte incrementally validates UTF-8 sequences without allocating.
-func feedUTF8Byte(buf *[4]byte, n *int, b byte) bool {
-	if *n == 0 {
-		if b < 0x80 {
+func feedUTF8Byte(buf *[4]byte, count *int, raw byte) bool {
+	if *count == 0 {
+		if raw < 0x80 {
 			return true
 		}
-		if b < 0xC2 || b > 0xF4 {
+		if raw < 0xC2 || raw > 0xF4 {
 			return false
 		}
-		buf[0] = b
-		*n = 1
+		buf[0] = raw
+		*count = 1
+
 		return true
 	}
-	if b&0xC0 != 0x80 {
+	if raw&0xC0 != 0x80 {
 		return false
 	}
-	buf[*n] = b
-	*n++
-	var want int
-	switch {
-	case buf[0] < 0xE0:
-		want = 2
-	case buf[0] < 0xF0:
-		want = 3
-	default:
-		want = 4
-	}
-	if *n < want {
+	buf[*count] = raw
+	*count++
+	want := utf8LeadLen(buf[0])
+	if *count < want {
 		return true
 	}
 	ok := utf8.Valid(buf[:want])
-	*n = 0
+	*count = 0
+
 	return ok
 }
 
-func isValidURIPath(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '%' {
-			if i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2]) {
+func utf8LeadLen(lead byte) int {
+	switch {
+	case lead < 0xE0:
+		return 2
+	case lead < 0xF0:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func isValidURIPath(str string) bool {
+	for idx := 0; idx < len(str); idx++ {
+		ch := str[idx]
+		if ch == '%' {
+			if !hasValidPctHex(str, idx) {
 				return false
 			}
-			i += 2
+			idx += 2
+
 			continue
 		}
-		if !isURIPChar(c) && c != '/' {
+		if !isURIPChar(ch) && ch != '/' {
 			return false
 		}
 	}
+
 	return true
 }
 
-func isValidQueryOrFrag(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '%' {
-			if i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2]) {
+func isValidQueryOrFrag(str string) bool {
+	for idx := 0; idx < len(str); idx++ {
+		ch := str[idx]
+		if ch == '%' {
+			if !hasValidPctHex(str, idx) {
 				return false
 			}
-			i += 2
+			idx += 2
+
 			continue
 		}
-		if !isURIPChar(c) && c != '/' && c != '?' {
+		if !isURIPChar(ch) && ch != '/' && ch != '?' {
 			return false
 		}
 	}
+
 	return true
 }
 
-func isURIPChar(c byte) bool {
-	return isURIUnreserved(c) || isURISubDelim(c) || c == ':' || c == '@'
+func isURIPChar(ch byte) bool {
+	return isURIUnreserved(ch) || isURISubDelim(ch) || ch == ':' || ch == '@'
 }
 
-func isURIUnreserved(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-		c == '-' || c == '.' || c == '_' || c == '~'
+func isURIUnreserved(ch byte) bool {
+	return isASCIIAlpha(ch) || isASCIIDigit(ch) || ch == '-' || ch == '.' || ch == '_' || ch == '~'
 }
 
-func isURISubDelim(c byte) bool {
-	switch c {
+func isURISubDelim(ch byte) bool {
+	switch ch {
 	case '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=':
 		return true
 	default:
@@ -714,80 +731,92 @@ func isURISubDelim(c byte) bool {
 
 // IsProtobufFQN validates a protobuf fully qualified identifier without leading dot
 // (e.g. "foo.bar.Baz", 0 allocs).
-func IsProtobufFQN(s string) bool {
-	if len(s) == 0 || s[0] == '.' || s[len(s)-1] == '.' {
+func IsProtobufFQN(str string) bool {
+	if len(str) == 0 || str[0] == '.' || str[len(str)-1] == '.' {
 		return false
 	}
-	return isProtoIdentChain(s)
+
+	return isProtoIdentChain(str)
 }
 
 // IsProtobufDotFQN validates a protobuf FQN with a required leading dot (e.g. ".foo.bar.Baz", 0 allocs).
-func IsProtobufDotFQN(s string) bool {
-	if len(s) < 2 || s[0] != '.' || s[len(s)-1] == '.' {
+func IsProtobufDotFQN(str string) bool {
+	if len(str) < 2 || str[0] != '.' || str[len(str)-1] == '.' {
 		return false
 	}
-	return isProtoIdentChain(s[1:])
+
+	return isProtoIdentChain(str[1:])
 }
 
-func isProtoIdentChain(s string) bool {
+func isProtoIdentChain(str string) bool {
 	start := true
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '.' {
+	for idx := range len(str) {
+		ch := str[idx]
+		if ch == '.' {
 			if start {
 				return false
 			}
 			start = true
+
 			continue
 		}
-		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-		isDig := c >= '0' && c <= '9'
-		if start {
-			if !isAlpha {
-				return false
-			}
-			start = false
-		} else if !isAlpha && !isDig {
+		if !isProtoIdentChar(ch, start) {
 			return false
 		}
+		start = false
 	}
+
 	return !start
 }
 
+func isProtoIdentChar(ch byte, isFirst bool) bool {
+	if isASCIIAlpha(ch) || ch == '_' {
+		return true
+	}
+
+	return !isFirst && isASCIIDigit(ch)
+}
+
 // IsHTTPHeaderName validates HTTP header names (strict RFC 9110 tchar or non-strict no NUL/CR/LF, 0 allocs).
-func IsHTTPHeaderName(s string, strict bool) bool {
-	if len(s) == 0 {
+func IsHTTPHeaderName(str string, strict bool) bool {
+	if len(str) == 0 {
 		return false
 	}
 	if !strict {
-		for i := 0; i < len(s); i++ {
-			if s[i] == 0x00 || s[i] == '\r' || s[i] == '\n' {
-				return false
-			}
-		}
-		return true
+		return hasNoNULOrCRLF(str)
 	}
 	start := 0
-	if s[0] == ':' {
+	if str[0] == ':' {
 		// HTTP/2 pseudo-header starts with ':' followed by >=1 tchar.
-		if len(s) == 1 {
+		if len(str) == 1 {
 			return false
 		}
 		start = 1
 	}
-	for i := start; i < len(s); i++ {
-		if !isHTTPTChar(s[i]) {
+	for idx := start; idx < len(str); idx++ {
+		if !isHTTPTChar(str[idx]) {
 			return false
 		}
 	}
+
 	return true
 }
 
-func isHTTPTChar(c byte) bool {
-	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+func hasNoNULOrCRLF(str string) bool {
+	for idx := range len(str) {
+		if str[idx] == 0x00 || str[idx] == '\r' || str[idx] == '\n' {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isHTTPTChar(ch byte) bool {
+	if isASCIIAlpha(ch) || isASCIIDigit(ch) {
 		return true
 	}
-	switch c {
+	switch ch {
 	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
 		return true
 	default:
@@ -796,168 +825,181 @@ func isHTTPTChar(c byte) bool {
 }
 
 // IsHTTPHeaderValue validates HTTP header field values (strict visible ASCII/HTAB/SP/obs-text or non-strict no NUL/CR/LF, 0 allocs).
-func IsHTTPHeaderValue(s string, strict bool) bool {
+func IsHTTPHeaderValue(str string, strict bool) bool {
 	if !strict {
-		for i := 0; i < len(s); i++ {
-			if s[i] == 0x00 || s[i] == '\r' || s[i] == '\n' {
-				return false
-			}
-		}
-		return true
+		return hasNoNULOrCRLF(str)
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c != '\t' && (c < 0x20 || c == 0x7f) {
+	for idx := range len(str) {
+		ch := str[idx]
+		if ch != '\t' && (ch < 0x20 || ch == 0x7f) {
 			return false
 		}
 	}
+
 	return true
 }
 
 // IsInfFloat64 implements CEL isInf(sign) semantics (sign==0: any Inf, >0: +Inf, <0: -Inf).
-func IsInfFloat64(v float64, sign int64) bool {
+func IsInfFloat64(val float64, sign int64) bool {
 	if sign > 0 {
-		return math.IsInf(v, 1)
+		return math.IsInf(val, 1)
 	}
 	if sign < 0 {
-		return math.IsInf(v, -1)
+		return math.IsInf(val, -1)
 	}
-	return math.IsInf(v, 0)
+
+	return math.IsInf(val, 0)
 }
 
-// IsFinite32 / IsFinite64 return true iff v is neither NaN nor ±Inf.
-func IsFinite32(v float32) bool {
-	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+// IsFinite32 reports whether val is neither NaN nor ±Inf.
+func IsFinite32(val float32) bool {
+	return !math.IsNaN(float64(val)) && !math.IsInf(float64(val), 0)
 }
 
-func IsFinite64(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0)
+// IsFinite64 reports whether val is neither NaN nor ±Inf.
+func IsFinite64(val float64) bool {
+	return !math.IsNaN(val) && !math.IsInf(val, 0)
 }
 
 // UniqueComparable checks whether all elements in a slice are unique without allocating
 // for small slices (<= 16 elements via O(n^2) scan, map fallback for larger slices).
 func UniqueComparable[T comparable](items []T) bool {
-	n := len(items)
-	if n <= 1 {
+	count := len(items)
+	if count <= 1 {
 		return true
 	}
-	if n <= 16 {
-		for i := 0; i < n; i++ {
-			for j := i + 1; j < n; j++ {
-				if items[i] == items[j] {
-					return false
-				}
+	if count <= 16 {
+		for idx, left := range items {
+			if slices.Contains(items[idx+1:], left) {
+				return false
 			}
 		}
+
 		return true
 	}
-	seen := make(map[T]struct{}, n)
-	for _, v := range items {
-		if _, ok := seen[v]; ok {
+	seen := make(map[T]struct{}, count)
+	for _, item := range items {
+		if _, ok := seen[item]; ok {
 			return false
 		}
-		seen[v] = struct{}{}
+		seen[item] = struct{}{}
 	}
+
 	return true
 }
 
 // UniqueBytes checks uniqueness of [][]byte slices (0 allocs for <= 16 items).
 func UniqueBytes(items [][]byte) bool {
-	n := len(items)
-	if n <= 1 {
+	count := len(items)
+	if count <= 1 {
 		return true
 	}
-	if n <= 16 {
-		for i := 0; i < n; i++ {
-			for j := i + 1; j < n; j++ {
-				if bytes.Equal(items[i], items[j]) {
+	if count <= 16 {
+		for idx, left := range items {
+			for _, right := range items[idx+1:] {
+				if bytes.Equal(left, right) {
 					return false
 				}
 			}
 		}
+
 		return true
 	}
-	seen := make(map[string]struct{}, n)
-	for _, b := range items {
-		k := string(b)
-		if _, ok := seen[k]; ok {
+	seen := make(map[string]struct{}, count)
+	for _, item := range items {
+		key := string(item)
+		if _, ok := seen[key]; ok {
 			return false
 		}
-		seen[k] = struct{}{}
+		seen[key] = struct{}{}
 	}
+
 	return true
 }
 
-// FieldMaskContainsPath implements protovalidate's FieldMask in/not_in prefix matching:
+// FieldMaskMatchesAny implements protovalidate's FieldMask in/not_in prefix matching:
 // a path matches allowed if path == f or strings.HasPrefix(path, f+".").
 func FieldMaskMatchesAny(path string, list []string) bool {
-	for _, f := range list {
-		if path == f || (len(path) > len(f) && path[len(f)] == '.' && strings.HasPrefix(path, f)) {
+	for _, entry := range list {
+		if path == entry || (len(path) > len(entry) && path[len(entry)] == '.' && strings.HasPrefix(path, entry)) {
 			return true
 		}
 	}
+
 	return false
 }
 
 // FieldMaskEqual compares two path slices element-for-element.
-func FieldMaskEqual(a, b []string) bool {
-	if len(a) != len(b) {
+func FieldMaskEqual(left, right []string) bool {
+	if len(left) != len(right) {
 		return false
 	}
-	for i := range a {
-		if a[i] != b[i] {
+	for idx := range left {
+		if left[idx] != right[idx] {
 			return false
 		}
 	}
+
 	return true
 }
 
 // CELFormat provides basic CEL strings.format("%s %d", args...) formatting for AOT CEL messages.
 func CELFormat(format string, args ...any) string {
-	var b strings.Builder
+	var buf strings.Builder
 	argIdx := 0
-	for i := 0; i < len(format); i++ {
-		if format[i] != '%' || i+1 >= len(format) {
-			b.WriteByte(format[i])
+	for idx := 0; idx < len(format); idx++ {
+		if format[idx] != '%' || idx+1 >= len(format) {
+			buf.WriteByte(format[idx])
+
 			continue
 		}
-		i++
-		if format[i] == '%' {
-			b.WriteByte('%')
+		idx++
+		if format[idx] == '%' {
+			buf.WriteByte('%')
+
 			continue
 		}
 		if argIdx >= len(args) {
-			b.WriteByte('%')
-			b.WriteByte(format[i])
+			buf.WriteByte('%')
+			buf.WriteByte(format[idx])
+
 			continue
 		}
-		val := args[argIdx]
+		writeCELFormatVerb(&buf, format[idx], args[argIdx])
 		argIdx++
-		switch format[i] {
-		case 's':
-			b.WriteString(fmt.Sprint(val))
-		case 'd':
-			switch x := val.(type) {
-			case int64:
-				b.WriteString(strconv.FormatInt(x, 10))
-			case uint64:
-				b.WriteString(strconv.FormatUint(x, 10))
-			case int32:
-				b.WriteString(strconv.FormatInt(int64(x), 10))
-			case uint32:
-				b.WriteString(strconv.FormatUint(uint64(x), 10))
-			default:
-				b.WriteString(fmt.Sprint(val))
-			}
-		case 'f':
-			b.WriteString(fmt.Sprintf("%f", val))
-		case 'x':
-			b.WriteString(fmt.Sprintf("%x", val))
-		case 'X':
-			b.WriteString(fmt.Sprintf("%X", val))
-		default:
-			b.WriteString(fmt.Sprint(val))
-		}
 	}
-	return b.String()
+
+	return buf.String()
+}
+
+func writeCELFormatVerb(buf *strings.Builder, verb byte, val any) {
+	switch verb {
+	case 's':
+		_, _ = fmt.Fprint(buf, val)
+	case 'd':
+		writeCELFormatDecimal(buf, val)
+	case 'f':
+		_, _ = fmt.Fprintf(buf, "%f", val)
+	case 'x':
+		_, _ = fmt.Fprintf(buf, "%x", val)
+	case 'X':
+		_, _ = fmt.Fprintf(buf, "%X", val)
+	default:
+		_, _ = fmt.Fprint(buf, val)
+	}
+}
+
+func writeCELFormatDecimal(buf *strings.Builder, val any) {
+	switch num := val.(type) {
+	case int64:
+		buf.WriteString(strconv.FormatInt(num, 10))
+	case uint64:
+		buf.WriteString(strconv.FormatUint(num, 10))
+	case int32:
+		buf.WriteString(strconv.FormatInt(int64(num), 10))
+	case uint32:
+		buf.WriteString(strconv.FormatUint(uint64(num), 10))
+	default:
+		_, _ = fmt.Fprint(buf, val)
+	}
 }

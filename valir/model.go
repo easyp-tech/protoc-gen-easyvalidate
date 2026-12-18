@@ -63,6 +63,7 @@ func (d Diagnostic) Error() string {
 	if loc == "" {
 		return d.Detail
 	}
+
 	return fmt.Sprintf("%s: %s", loc, d.Detail)
 }
 
@@ -189,18 +190,18 @@ type Oneof struct {
 
 // Field represents a single message field and its merged validation rules.
 type Field struct {
-	Name          string // Proto field name (snake_case)
-	Number        int32
-	Kind          protoreflect.Kind
-	Cardinality   protoreflect.Cardinality
-	HasPresence   bool
-	IsMap         bool
-	IsWrapper     bool
-	WrapperKind   protoreflect.Kind
-	MessageName   string // Full name of field's message type (or map value message type)
-	OneofName     string // Non-empty if member of a real (non-synthetic) oneof
-	Rules         *FieldRules
-	Descriptor    protoreflect.FieldDescriptor
+	Name        string // Proto field name (snake_case)
+	Number      int32
+	Kind        protoreflect.Kind
+	Cardinality protoreflect.Cardinality
+	HasPresence bool
+	IsMap       bool
+	IsWrapper   bool
+	WrapperKind protoreflect.Kind
+	MessageName string // Full name of field's message type (or map value message type)
+	OneofName   string // Non-empty if member of a real (non-synthetic) oneof
+	Rules       *FieldRules
+	Descriptor  protoreflect.FieldDescriptor
 }
 
 // CELRule represents one custom or predefined CEL constraint.
@@ -274,10 +275,8 @@ func (r *FieldRules) HasTypeRules() bool {
 	if r == nil {
 		return false
 	}
-	return r.Float != nil || r.Double != nil || r.Int32 != nil || r.Int64 != nil ||
-		r.UInt32 != nil || r.UInt64 != nil || r.Bool != nil || r.String != nil ||
-		r.Bytes != nil || r.Enum != nil || r.Repeated != nil || r.Map != nil ||
-		r.Any != nil || r.Duration != nil || r.Timestamp != nil || r.FieldMask != nil
+
+	return r.hasNumericTypeRules() || r.hasNonNumericTypeRules()
 }
 
 // HasAnyRule reports whether this FieldRules enforces any constraint at all.
@@ -285,7 +284,18 @@ func (r *FieldRules) HasAnyRule() bool {
 	if r == nil {
 		return false
 	}
+
 	return r.Required || r.PGVMessageReq || len(r.CEL) > 0 || len(r.Predefined) > 0 || r.HasTypeRules()
+}
+
+func (r *FieldRules) hasNumericTypeRules() bool {
+	return r.Float != nil || r.Double != nil || r.Int32 != nil || r.Int64 != nil || r.UInt32 != nil || r.UInt64 != nil
+}
+
+func (r *FieldRules) hasNonNumericTypeRules() bool {
+	return r.Bool != nil || r.String != nil || r.Bytes != nil || r.Enum != nil ||
+		r.Repeated != nil || r.Map != nil || r.Any != nil || r.Duration != nil ||
+		r.Timestamp != nil || r.FieldMask != nil
 }
 
 // PredefinedRuleRef captures a user-defined PredefinedRules extension attached to a *Rules message.
@@ -431,8 +441,8 @@ type TimestampRules struct {
 }
 
 type FieldMaskRules struct {
-	Const []string
+	Const    []string
 	HasConst bool
-	In    []string
-	NotIn []string
+	In       []string
+	NotIn    []string
 }

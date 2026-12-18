@@ -1,17 +1,34 @@
 PROTOVALIDATE_VERSION := v1.3.0
 PROTOVALIDATE_DIR := .tmp/protovalidate
 BIN_DIR := .tmp/bin
+LINT_MODULES := . valir validateruntime compat benchmarks examples/basic_go testdata/compat/v0.1.0
+VULN_MODULES := . valir validateruntime
 
-.PHONY: build test test-opaque conformance clean
+.PHONY: build lint vuln test test-opaque conformance clean
 
 build:
 	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 go build -o $(BIN_DIR)/protoc-gen-easyvalidate ./cmd/protoc-gen-easyvalidate
 
+lint:
+	@for mod in $(LINT_MODULES); do \
+		echo "==> golangci-lint $$mod"; \
+		(cd "$$mod" && golangci-lint run --config "$(CURDIR)/.golangci.yml" ./...) || exit 1; \
+	done
+
+vuln:
+	@for mod in $(VULN_MODULES); do \
+		echo "==> govulncheck $$mod"; \
+		(cd "$$mod" && go run golang.org/x/vuln/cmd/govulncheck@latest -show verbose ./...) || exit 1; \
+	done
+
 test:
 	(cd valir && go test -race -count=1 ./...)
 	(cd validateruntime && go test -race -count=1 ./...)
 	go test -race -count=1 ./...
+	(cd testdata/compat/v0.1.0 && go test -race -count=1 ./...)
+	(cd compat && go test -race -count=1 ./...)
+	(cd examples/basic_go && go test -race -count=1 ./...)
 
 test-opaque:
 	(cd validateruntime && go test -race -tags=protoopaque -count=1 ./...)

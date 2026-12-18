@@ -1,22 +1,173 @@
 version: "2"
 
+run:
+  tests: true
+
 linters:
-  default: none
-  enable:
-    - bodyclose
-    - durationcheck
-    - errorlint
-    - exptostd
-    - fatcontext
-    - gocritic
-    - govet
-    - ineffassign
-    - misspell
-    - noctx
-    - staticcheck
-    - unconvert
-    - unused
+  default: all
+  disable:
+    # Old and new names of the same disabled linter: `default: all` enables
+    # whichever spelling the installed version ships, so both must be listed.
+    - exhaustruct
+    - exhaustruct_v5
+    - wsl
+    - wsl_v5
+    # Deprecated since golangci-lint v2.12.0 and replaced by gomodguard_v2,
+    # which `default: all` already enables.
+    - gomodguard
+  settings:
+    exhaustive:
+      # Require exhaustiveness on switches without a default branch, while
+      # allowing explicit default branches (e.g., partial kind dispatch).
+      default-signifies-exhaustive: true
+    gomoddirectives:
+      # Internal test/benchmark/example submodules build against the working
+      # tree via local replace directives. Release tags separately verify that
+      # the root go.mod has no replace directives before publishing.
+      replace-local: true
+    lll:
+      line-length: 140
+    varnamelen:
+      min-name-length: 2
+      ignore-names:
+        - ok
+        - id
+        - fn
+        - ch
+        - wg
+        - ip
+        - st
+        - mu
+        - fd
+        - md
+        - od
+        - ed
+        - ir
+        - pf
+        - pm
+        - op
+        - el
+        - re
+    tagliatelle:
+      case:
+        use-field-name: false
+        rules:
+          json: snake
+          yaml: snake
+          xml: snake
+          bson: snake
+          avro: snake
+          mapstructure: snake
+    depguard:
+      rules:
+        main:
+          deny:
+            - pkg: math/rand$
+              desc: Use math/rand/v2 or crypto/rand instead
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+    rules:
+      - linters:
+          - ireturn
+        text: returns generic interface
+      - linters:
+          - lll
+        source: "^//go:generate "
+      - linters:
+          - revive
+        text: "unexported-return: exported func .+ returns unexported type .+, which can be annoying to use"
+      - linters:
+          - gocritic
+        path: cmd/[^/]+/.+\.go
+        text: exitAfterDefer
+      - linters:
+          - revive
+        text: "package name"
+      - linters:
+          - cyclop
+          - dupl
+          - errcheck
+          - funlen
+          - gochecknoglobals
+          - gocognit
+          - gocyclo
+          - goconst
+          - gosec
+          - ireturn
+          - lll
+          - maintidx
+          - noinlineerr
+          - unparam
+          - varnamelen
+          - testpackage
+          - nilnil
+          - dogsled
+          - err113
+        path: _test\.go
+      - linters:
+          - revive
+        text: "unused-parameter"
+        path: _test\.go
+      # Diagnostic and Violation are domain value types matching protovalidate
+      # terminology that also implement error for errors.As / errors.Unwrap.
+      - linters:
+          - errname
+        path: (valir/model\.go|validateruntime/error\.go)
+      # standardRuleCodes is an immutable rule-code lookup table; version is the
+      # ldflags injection point in the CLI entrypoint.
+      - linters:
+          - gochecknoglobals
+        path: (valir/codes\.go|cmd/protoc-gen-easyvalidate/main\.go)
+      # valir.Expr is the core polymorphic AST interface; GoAccessor abstracts
+      # Open/Hybrid vs Opaque protobuf code generation.
+      - linters:
+          - ireturn
+        path: (valir/expr\.go|internal/celcompiler/lower\.go|internal/codegen/golang/go_access\.go)
+      # RFC format validators carry standard byte masks, length caps, and port
+      # bounds directly from the RFCs (UUID 36, ULID 26, hostname 63/253, etc.).
+      - linters:
+          - mnd
+        path: validateruntime/format\.go
+      # val.v1 and buf.validate extractors map the same 22 protobuf rule families
+      # symmetrically across two distinct proto schemas.
+      - linters:
+          - dupl
+        path: valir/extract_(val|buf)\.go
+      # testing.AllocsPerRun measures process-wide allocations and conflicts with
+      # parallel test execution.
+      - linters:
+          - paralleltest
+        path: (validateruntime/runtime_test\.go|internal/testproto/runtime_test\.go|testdata/compat/v0\.1\.0/compat_test\.go)
+      # Flat 12-to-22 case protobuf kind and well-known format dispatch tables
+      # scale linearly with the protobuf type system rather than control-flow depth.
+      - linters:
+          - cyclop
+          - funlen
+        path: valir/extract_(val|buf|pgv)\.go
+      - linters:
+          - cyclop
+        path: valir/analyze\.go
+      # AST lowering and Go code-emission dispatchers switch linearly over CEL
+      # operators/built-ins and protobuf rule families.
+      - linters:
+          - cyclop
+        path: (internal/celcompiler/lower\.go|internal/codegen/golang/emit_(cel|rules)\.go)
 
 formatters:
   enable:
+    - gci
     - gofmt
+    - gofumpt
+    - goimports
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/easyp-tech/protoc-gen-easyvalidate)
+      custom-order: true
+  exclusions:
+    generated: lax

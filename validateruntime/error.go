@@ -58,36 +58,38 @@ func FormatFieldPath(elems []FieldPathElement) string {
 	if len(elems) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	for i, e := range elems {
-		if i > 0 {
-			b.WriteByte('.')
+	var buf strings.Builder
+	for idx, elem := range elems {
+		if idx > 0 {
+			buf.WriteByte('.')
 		}
-		b.WriteString(e.FieldName)
-		switch e.Subscript {
+		buf.WriteString(elem.FieldName)
+		switch elem.Subscript {
+		case SubscriptNone:
 		case SubscriptIndex:
-			b.WriteByte('[')
-			b.WriteString(strconv.FormatUint(e.Index, 10))
-			b.WriteByte(']')
+			buf.WriteByte('[')
+			buf.WriteString(strconv.FormatUint(elem.Index, 10))
+			buf.WriteByte(']')
 		case SubscriptBoolKey:
-			b.WriteByte('[')
-			b.WriteString(strconv.FormatBool(e.BoolKey))
-			b.WriteByte(']')
+			buf.WriteByte('[')
+			buf.WriteString(strconv.FormatBool(elem.BoolKey))
+			buf.WriteByte(']')
 		case SubscriptIntKey:
-			b.WriteByte('[')
-			b.WriteString(strconv.FormatInt(e.IntKey, 10))
-			b.WriteByte(']')
+			buf.WriteByte('[')
+			buf.WriteString(strconv.FormatInt(elem.IntKey, 10))
+			buf.WriteByte(']')
 		case SubscriptUintKey:
-			b.WriteByte('[')
-			b.WriteString(strconv.FormatUint(e.UintKey, 10))
-			b.WriteByte(']')
+			buf.WriteByte('[')
+			buf.WriteString(strconv.FormatUint(elem.UintKey, 10))
+			buf.WriteByte(']')
 		case SubscriptStringKey:
-			b.WriteByte('[')
-			b.WriteString(strconv.Quote(e.StringKey))
-			b.WriteByte(']')
+			buf.WriteByte('[')
+			buf.WriteString(strconv.Quote(elem.StringKey))
+			buf.WriteByte(']')
 		}
 	}
-	return b.String()
+
+	return buf.String()
 }
 
 // Violation represents a single constraint failure, carrying both the
@@ -114,11 +116,13 @@ func (v *Violation) Error() string {
 		if v.Code != "" {
 			return fmt.Sprintf("[%s] %s", v.Code, v.Message)
 		}
+
 		return v.Message
 	}
 	if v.Code != "" {
 		return fmt.Sprintf("%s [%s]: %s", fp, v.Code, v.Message)
 	}
+
 	return fmt.Sprintf("%s: %s", fp, v.Message)
 }
 
@@ -146,13 +150,14 @@ func (e *ValidationError) Error() string {
 	if len(e.Violations) == 1 {
 		return "validation error: " + e.Violations[0].Error()
 	}
-	var b strings.Builder
-	b.WriteString("validation error:")
-	for _, v := range e.Violations {
-		b.WriteString("\n - ")
-		b.WriteString(v.Error())
+	var buf strings.Builder
+	buf.WriteString("validation error:")
+	for _, viol := range e.Violations {
+		buf.WriteString("\n - ")
+		buf.WriteString(viol.Error())
 	}
-	return b.String()
+
+	return buf.String()
 }
 
 // HasCode reports whether any violation carries the given machine-readable Code.
@@ -165,6 +170,7 @@ func (e *ValidationError) HasCode(code string) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -178,6 +184,7 @@ func (e *ValidationError) HasRuleID(ruleID string) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -190,6 +197,7 @@ func (e *ValidationError) Codes() []string {
 	for i, v := range e.Violations {
 		out[i] = v.Code
 	}
+
 	return out
 }
 
@@ -202,6 +210,7 @@ func (e *ValidationError) Unwrap() []error {
 	for i, v := range e.Violations {
 		out[i] = v
 	}
+
 	return out
 }
 
@@ -227,5 +236,6 @@ func (e *ValidationError) FieldViolations() []FieldViolationDetail {
 			Reason:      v.Code,
 		}
 	}
+
 	return out
 }

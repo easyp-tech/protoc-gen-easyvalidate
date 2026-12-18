@@ -13,6 +13,7 @@ import (
 )
 
 func TestBasicGoExample(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 
 	// 1. Create context: id is NOT required, customer_email IS required, shipping.internal_notes is skipped.

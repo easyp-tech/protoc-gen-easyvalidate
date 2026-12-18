@@ -73,6 +73,7 @@ func assertOracleParity(t *rapid.T, pv protovalidate.Validator, msg proto.Messag
 			if a.Field < b.Field {
 				return -1
 			}
+
 			return 1
 		}
 		if a.RuleID < b.RuleID {
@@ -81,6 +82,7 @@ func assertOracleParity(t *rapid.T, pv protovalidate.Validator, msg proto.Messag
 		if a.RuleID > b.RuleID {
 			return 1
 		}
+
 		return 0
 	}
 	slices.SortFunc(want, cmpKey)
@@ -92,6 +94,7 @@ func assertOracleParity(t *rapid.T, pv protovalidate.Validator, msg proto.Messag
 }
 
 func TestOracleParityProto3(t *testing.T) {
+	t.Parallel()
 	pv, err := protovalidate.New()
 	if err != nil {
 		t.Fatalf("protovalidate.New: %v", err)
@@ -120,14 +123,14 @@ func TestOracleParityProto3(t *testing.T) {
 		}
 
 		nLabels := rapid.IntRange(0, 7).Draw(rt, "n_labels")
-		for i := 0; i < nLabels; i++ {
+		for range nLabels {
 			msg.Labels = append(msg.Labels, rapid.SampledFrom([]string{"", "a", "dup", "ok", "toolonglabel12345"}).Draw(rt, "label"))
 		}
 
 		nCounts := rapid.IntRange(0, 6).Draw(rt, "n_counts")
 		if nCounts > 0 {
 			msg.Counts = make(map[string]int32, nCounts)
-			for i := 0; i < nCounts; i++ {
+			for range nCounts {
 				k := rapid.SampledFrom([]string{"", "k1", "k2", "k3", "k4", "k5"}).Draw(rt, "mk")
 				v := rapid.Int32Range(-2, 5).Draw(rt, "mv")
 				msg.Counts[k] = v
@@ -183,6 +186,7 @@ func TestOracleParityProto3(t *testing.T) {
 }
 
 func TestOracleParityRecursive(t *testing.T) {
+	t.Parallel()
 	pv, err := protovalidate.New()
 	if err != nil {
 		t.Fatalf("protovalidate.New: %v", err)
@@ -190,7 +194,7 @@ func TestOracleParityRecursive(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		depth := rapid.IntRange(1, 5).Draw(rt, "depth")
 		var cur *oraclev1.OracleNode
-		for i := 0; i < depth; i++ {
+		for range depth {
 			cur = &oraclev1.OracleNode{
 				Label: rapid.SampledFrom([]string{"", "n"}).Draw(rt, "label"),
 				Next:  cur,
@@ -201,25 +205,27 @@ func TestOracleParityRecursive(t *testing.T) {
 }
 
 func TestOracleParityProto2(t *testing.T) {
+	t.Parallel()
 	pv, err := protovalidate.New()
 	if err != nil {
 		t.Fatalf("protovalidate.New: %v", err)
 	}
 	rapid.Check(t, func(rt *rapid.T) {
 		msg := &oracle2v1.Proto2Oracle{
-			Email: proto.String(rapid.SampledFrom([]string{"", "ok@easyp.tech", "bad"}).Draw(rt, "email")),
+			Email: new(rapid.SampledFrom([]string{"", "ok@easyp.tech", "bad"}).Draw(rt, "email")),
 		}
 		if rapid.Bool().Draw(rt, "has_tag") {
-			msg.Tag = proto.String(rapid.SampledFrom([]string{"", "x", "valid", "012345678901"}).Draw(rt, "tag"))
+			msg.Tag = new(rapid.SampledFrom([]string{"", "x", "valid", "012345678901"}).Draw(rt, "tag"))
 		}
 		if rapid.Bool().Draw(rt, "has_retries") {
-			msg.Retries = proto.Int32(rapid.Int32Range(-2, 15).Draw(rt, "retries"))
+			msg.Retries = new(rapid.Int32Range(-2, 15).Draw(rt, "retries"))
 		}
 		assertOracleParity(rt, pv, msg, msg)
 	})
 }
 
 func TestOracleParityEditions2023Opaque(t *testing.T) {
+	t.Parallel()
 	pv, err := protovalidate.New()
 	if err != nil {
 		t.Fatalf("protovalidate.New: %v", err)
@@ -227,16 +233,16 @@ func TestOracleParityEditions2023Opaque(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		b := oracle2023v1.OpaqueOracle_builder{}
 		if rapid.Bool().Draw(rt, "has_email") {
-			b.Email = proto.String(rapid.SampledFrom([]string{"", "alice@easyp.tech", "bad"}).Draw(rt, "email"))
+			b.Email = new(rapid.SampledFrom([]string{"", "alice@easyp.tech", "bad"}).Draw(rt, "email"))
 		}
 		if rapid.Bool().Draw(rt, "has_age") {
-			b.Age = proto.Int32(rapid.Int32Range(0, 150).Draw(rt, "age"))
+			b.Age = new(rapid.Int32Range(0, 150).Draw(rt, "age"))
 		}
 		switch rapid.IntRange(0, 2).Draw(rt, "contact_arm") {
 		case 1:
-			b.Phone = proto.String(rapid.SampledFrom([]string{"", "123", "+995555123456"}).Draw(rt, "phone"))
+			b.Phone = new(rapid.SampledFrom([]string{"", "123", "+995555123456"}).Draw(rt, "phone"))
 		case 2:
-			b.Handle = proto.String(rapid.SampledFrom([]string{"", "nope", "@easyp"}).Draw(rt, "handle"))
+			b.Handle = new(rapid.SampledFrom([]string{"", "nope", "@easyp"}).Draw(rt, "handle"))
 		}
 		msg := b.Build()
 		assertOracleParity(rt, pv, msg, msg)

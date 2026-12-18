@@ -39,6 +39,7 @@ func buildTestFileDescriptor(t *testing.T, fdp *descriptorpb.FileDescriptorProto
 	if err != nil {
 		t.Fatalf("FindFileByPath: %v", err)
 	}
+
 	return fd
 }
 
@@ -47,10 +48,12 @@ func fieldOpts(exts ...func(*descriptorpb.FieldOptions)) *descriptorpb.FieldOpti
 	for _, fn := range exts {
 		fn(o)
 	}
+
 	return o
 }
 
 func TestExtractAllThreeDialectsAndAllRuleTypes(t *testing.T) {
+	t.Parallel()
 	now := timestamppb.New(time.Unix(1700000000, 0).UTC())
 	dur1 := durationpb.New(time.Second)
 	dur10 := durationpb.New(10 * time.Second)
@@ -58,32 +61,32 @@ func TestExtractAllThreeDialectsAndAllRuleTypes(t *testing.T) {
 	// Build a descriptor covering all 22 types across val.v1, buf.validate, and PGV.
 	fileOpts := &descriptorpb.FileOptions{}
 	proto.SetExtension(fileOpts, valv1.E_File, &valv1.FileRules{
-		CodePrefix:      proto.String("ALL_"),
+		CodePrefix:      new("ALL_"),
 		DefaultContexts: []string{"default"},
 	})
 	msgOpts := &descriptorpb.MessageOptions{}
 	proto.SetExtension(msgOpts, valv1.E_Message, &valv1.MessageRules{
-		Cel:           []*valv1.Rule{{Id: "m.cel", Code: proto.String("MSG_CEL"), Expression: "true"}},
+		Cel:           []*valv1.Rule{{Id: "m.cel", Code: new("MSG_CEL"), Expression: "true"}},
 		CelExpression: []string{"true"},
-		Oneof:         []*valv1.MessageOneofRule{{Fields: []string{"f_str", "f_bool"}, Required: proto.Bool(true), Code: proto.String("MO_REQ")}},
+		Oneof:         []*valv1.MessageOneofRule{{Fields: []string{"f_str", "f_bool"}, Required: new(true), Code: new("MO_REQ")}},
 	})
 	proto.SetExtension(msgOpts, bufvalidate.E_Message, &bufvalidate.MessageRules{
-		Cel:           []*bufvalidate.Rule{{Id: proto.String("b.cel"), Expression: proto.String("true")}},
+		Cel:           []*bufvalidate.Rule{{Id: new("b.cel"), Expression: new("true")}},
 		CelExpression: []string{"true"},
 	})
 
 	oneofOpts := &descriptorpb.OneofOptions{}
 	proto.SetExtension(oneofOpts, valv1.E_Oneof, &valv1.OneofRules{
-		Required:     proto.Bool(true),
-		Code:         proto.String("OO_REQ"),
-		ErrorMessage: proto.String("pick one"),
+		Required:     new(true),
+		Code:         new("OO_REQ"),
+		ErrorMessage: new("pick one"),
 		Contexts:     []string{"default"},
 	})
 
 	fdp := &descriptorpb.FileDescriptorProto{
-		Name:    proto.String("all/v1/all.proto"),
-		Package: proto.String("all.v1"),
-		Syntax:  proto.String("proto3"),
+		Name:    new("all/v1/all.proto"),
+		Package: new("all.v1"),
+		Syntax:  new("proto3"),
 		Dependency: []string{
 			"google/protobuf/duration.proto",
 			"google/protobuf/timestamp.proto",
@@ -94,109 +97,109 @@ func TestExtractAllThreeDialectsAndAllRuleTypes(t *testing.T) {
 		},
 		Options: fileOpts,
 		EnumType: []*descriptorpb.EnumDescriptorProto{{
-			Name: proto.String("Kind"),
+			Name: new("Kind"),
 			Value: []*descriptorpb.EnumValueDescriptorProto{
-				{Name: proto.String("KIND_UNSPECIFIED"), Number: proto.Int32(0)},
-				{Name: proto.String("KIND_A"), Number: proto.Int32(1)},
+				{Name: new("KIND_UNSPECIFIED"), Number: proto.Int32(0)},
+				{Name: new("KIND_A"), Number: proto.Int32(1)},
 			},
 		}},
 		MessageType: []*descriptorpb.DescriptorProto{
 			{
-				Name:    proto.String("ValAll"),
+				Name:    new("ValAll"),
 				Options: msgOpts,
 				OneofDecl: []*descriptorpb.OneofDescriptorProto{
-					{Name: proto.String("choice"), Options: oneofOpts},
+					{Name: new("choice"), Options: oneofOpts},
 				},
 				Field: []*descriptorpb.FieldDescriptorProto{
-					{Name: proto.String("f_float"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_FLOAT.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Float{Float: &valv1.FloatRules{Finite: proto.Bool(true), GreaterThan: &valv1.FloatRules_Gte{Gte: 0}, LessThan: &valv1.FloatRules_Lte{Lte: 10}, In: []float32{1, 2}, NotIn: []float32{9}}}})
+					{Name: new("f_float"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_FLOAT.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Float{Float: &valv1.FloatRules{Finite: new(true), GreaterThan: &valv1.FloatRules_Gte{Gte: 0}, LessThan: &valv1.FloatRules_Lte{Lte: 10}, In: []float32{1, 2}, NotIn: []float32{9}}}})
 					})},
-					{Name: proto.String("f_double"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Double{Double: &valv1.DoubleRules{Const: proto.Float64(1.5), Finite: proto.Bool(true)}}})
+					{Name: new("f_double"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_DOUBLE.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Double{Double: &valv1.DoubleRules{Const: new(1.5), Finite: new(true)}}})
 					})},
-					{Name: proto.String("f_i32"), Number: proto.Int32(3), Type: descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_i32"), Number: proto.Int32(3), Type: descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Int32{Int32: &valv1.Int32Rules{GreaterThan: &valv1.Int32Rules_Gt{Gt: 0}, LessThan: &valv1.Int32Rules_Lt{Lt: 10}}}})
 					})},
-					{Name: proto.String("f_i64"), Number: proto.Int32(4), Type: descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_i64"), Number: proto.Int32(4), Type: descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Int64{Int64: &valv1.Int64Rules{Const: proto.Int64(5)}}})
 					})},
-					{Name: proto.String("f_u32"), Number: proto.Int32(5), Type: descriptorpb.FieldDescriptorProto_TYPE_UINT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_u32"), Number: proto.Int32(5), Type: descriptorpb.FieldDescriptorProto_TYPE_UINT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Uint32{Uint32: &valv1.UInt32Rules{GreaterThan: &valv1.UInt32Rules_Gte{Gte: 1}}}})
 					})},
-					{Name: proto.String("f_u64"), Number: proto.Int32(6), Type: descriptorpb.FieldDescriptorProto_TYPE_UINT64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_u64"), Number: proto.Int32(6), Type: descriptorpb.FieldDescriptorProto_TYPE_UINT64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Uint64{Uint64: &valv1.UInt64Rules{LessThan: &valv1.UInt64Rules_Lte{Lte: 9}}}})
 					})},
-					{Name: proto.String("f_s32"), Number: proto.Int32(7), Type: descriptorpb.FieldDescriptorProto_TYPE_SINT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_s32"), Number: proto.Int32(7), Type: descriptorpb.FieldDescriptorProto_TYPE_SINT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Sint32{Sint32: &valv1.SInt32Rules{In: []int32{1, 2}}}})
 					})},
-					{Name: proto.String("f_s64"), Number: proto.Int32(8), Type: descriptorpb.FieldDescriptorProto_TYPE_SINT64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_s64"), Number: proto.Int32(8), Type: descriptorpb.FieldDescriptorProto_TYPE_SINT64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Sint64{Sint64: &valv1.SInt64Rules{NotIn: []int64{0}}}})
 					})},
-					{Name: proto.String("f_fix32"), Number: proto.Int32(9), Type: descriptorpb.FieldDescriptorProto_TYPE_FIXED32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_fix32"), Number: proto.Int32(9), Type: descriptorpb.FieldDescriptorProto_TYPE_FIXED32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Fixed32{Fixed32: &valv1.Fixed32Rules{Const: proto.Uint32(4)}}})
 					})},
-					{Name: proto.String("f_fix64"), Number: proto.Int32(10), Type: descriptorpb.FieldDescriptorProto_TYPE_FIXED64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_fix64"), Number: proto.Int32(10), Type: descriptorpb.FieldDescriptorProto_TYPE_FIXED64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Fixed64{Fixed64: &valv1.Fixed64Rules{GreaterThan: &valv1.Fixed64Rules_Gt{Gt: 1}}}})
 					})},
-					{Name: proto.String("f_sf32"), Number: proto.Int32(11), Type: descriptorpb.FieldDescriptorProto_TYPE_SFIXED32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_sf32"), Number: proto.Int32(11), Type: descriptorpb.FieldDescriptorProto_TYPE_SFIXED32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Sfixed32{Sfixed32: &valv1.SFixed32Rules{LessThan: &valv1.SFixed32Rules_Lt{Lt: 5}}}})
 					})},
-					{Name: proto.String("f_sf64"), Number: proto.Int32(12), Type: descriptorpb.FieldDescriptorProto_TYPE_SFIXED64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_sf64"), Number: proto.Int32(12), Type: descriptorpb.FieldDescriptorProto_TYPE_SFIXED64.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Sfixed64{Sfixed64: &valv1.SFixed64Rules{GreaterThan: &valv1.SFixed64Rules_Gte{Gte: -5}}}})
 					})},
-					{Name: proto.String("f_bool"), Number: proto.Int32(13), Type: descriptorpb.FieldDescriptorProto_TYPE_BOOL.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Bool{Bool: &valv1.BoolRules{Const: proto.Bool(true)}}})
+					{Name: new("f_bool"), Number: proto.Int32(13), Type: descriptorpb.FieldDescriptorProto_TYPE_BOOL.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Bool{Bool: &valv1.BoolRules{Const: new(true)}}})
 					})},
-					{Name: proto.String("f_str"), Number: proto.Int32(14), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_str"), Number: proto.Int32(14), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{
-							Code:         proto.String("STR_BAD"),
+							Code:         new("STR_BAD"),
 							RuleCodes:    map[string]string{"string.min_len": "STR_SHORT"},
 							RuleMessages: map[string]string{"string.min_len": "too short"},
 							Type: &valv1.FieldRules_String_{String_: &valv1.StringRules{
 								MinLen: proto.Uint64(2), MaxLen: proto.Uint64(10),
 								MinBytes: proto.Uint64(2), MaxBytes: proto.Uint64(20),
-								Pattern: proto.String("^[a-z]+$"), Prefix: proto.String("a"), Suffix: proto.String("z"),
-								Contains: proto.String("b"), NotContains: proto.String("x"),
+								Pattern: new("^[a-z]+$"), Prefix: new("a"), Suffix: new("z"),
+								Contains: new("b"), NotContains: new("x"),
 								WellKnown: &valv1.StringRules_Email{Email: true},
 							}},
 						})
 					})},
-					{Name: proto.String("f_bytes"), Number: proto.Int32(15), Type: descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_bytes"), Number: proto.Int32(15), Type: descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Bytes{Bytes: &valv1.BytesRules{
-							MinLen: proto.Uint64(1), MaxLen: proto.Uint64(32), Pattern: proto.String("^abc$"),
+							MinLen: proto.Uint64(1), MaxLen: proto.Uint64(32), Pattern: new("^abc$"),
 							Prefix: []byte("a"), Suffix: []byte("c"), Contains: []byte("b"),
 							In: [][]byte{[]byte("abc")}, NotIn: [][]byte{[]byte("xyz")},
 							WellKnown: &valv1.BytesRules_Uuid{Uuid: true},
 						}}})
 					})},
-					{Name: proto.String("f_enum"), Number: proto.Int32(16), Type: descriptorpb.FieldDescriptorProto_TYPE_ENUM.Enum(), TypeName: proto.String(".all.v1.Kind"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Enum{Enum: &valv1.EnumRules{DefinedOnly: proto.Bool(true), In: []int32{1}, NotIn: []int32{0}}}})
+					{Name: new("f_enum"), Number: proto.Int32(16), Type: descriptorpb.FieldDescriptorProto_TYPE_ENUM.Enum(), TypeName: new(".all.v1.Kind"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Enum{Enum: &valv1.EnumRules{DefinedOnly: new(true), In: []int32{1}, NotIn: []int32{0}}}})
 					})},
-					{Name: proto.String("f_rep"), Number: proto.Int32(17), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Repeated{Repeated: &valv1.RepeatedRules{MinItems: proto.Uint64(1), MaxItems: proto.Uint64(5), Unique: proto.Bool(true), Items: &valv1.FieldRules{Type: &valv1.FieldRules_String_{String_: &valv1.StringRules{MinLen: proto.Uint64(1)}}}}}})
+					{Name: new("f_rep"), Number: proto.Int32(17), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Repeated{Repeated: &valv1.RepeatedRules{MinItems: proto.Uint64(1), MaxItems: proto.Uint64(5), Unique: new(true), Items: &valv1.FieldRules{Type: &valv1.FieldRules_String_{String_: &valv1.StringRules{MinLen: proto.Uint64(1)}}}}}})
 					})},
-					{Name: proto.String("f_dur"), Number: proto.Int32(18), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".google.protobuf.Duration"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_dur"), Number: proto.Int32(18), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: new(".google.protobuf.Duration"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Duration{Duration: &valv1.DurationRules{GreaterThan: &valv1.DurationRules_Gt{Gt: dur1}, LessThan: &valv1.DurationRules_Lte{Lte: dur10}, In: []*durationpb.Duration{dur10}}}})
 					})},
-					{Name: proto.String("f_ts"), Number: proto.Int32(19), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".google.protobuf.Timestamp"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_ts"), Number: proto.Int32(19), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: new(".google.protobuf.Timestamp"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_Timestamp{Timestamp: &valv1.TimestampRules{GreaterThan: &valv1.TimestampRules_Gte{Gte: now}, Within: dur10}}})
 					})},
-					{Name: proto.String("f_fm"), Number: proto.Int32(20), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".google.protobuf.FieldMask"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_fm"), Number: proto.Int32(20), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: new(".google.protobuf.FieldMask"), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Type: &valv1.FieldRules_FieldMask{FieldMask: &valv1.FieldMaskRules{Const: &fieldmaskpb.FieldMask{Paths: []string{"a"}}, In: []string{"a"}, NotIn: []string{"b"}}}})
 					})},
-					{Name: proto.String("f_oneof_a"), Number: proto.Int32(21), OneofIndex: proto.Int32(0), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_oneof_a"), Number: proto.Int32(21), OneofIndex: proto.Int32(0), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						// Orthogonal merge: buf.validate type rule + val.v1 metadata!
 						proto.SetExtension(o, bufvalidate.E_Field, &bufvalidate.FieldRules{Type: &bufvalidate.FieldRules_String_{String_: &bufvalidate.StringRules{WellKnown: &bufvalidate.StringRules_Ulid{Ulid: true}}}})
-						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Code: proto.String("OO_ULID_BAD"), ErrorMessage: proto.String("bad ulid")})
+						proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Code: new("OO_ULID_BAD"), ErrorMessage: new("bad ulid")})
 					})},
-					{Name: proto.String("f_pgv"), Number: proto.Int32(22), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					{Name: new("f_pgv"), Number: proto.Int32(22), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
 						proto.SetExtension(o, pgv.E_Rules, &pgv.FieldRules{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{
-							MinLen: proto.Uint64(2), MaxLen: proto.Uint64(16), IgnoreEmpty: proto.Bool(true),
+							MinLen: proto.Uint64(2), MaxLen: proto.Uint64(16), IgnoreEmpty: new(true),
 							WellKnown: &pgv.StringRules_Hostname{Hostname: true},
 						}}})
 					})},
-					{Name: proto.String("f_pgv_num"), Number: proto.Int32(23), Type: descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-						proto.SetExtension(o, pgv.E_Rules, &pgv.FieldRules{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Gte: proto.Int32(1), Lte: proto.Int32(10), IgnoreEmpty: proto.Bool(true)}}})
+					{Name: new("f_pgv_num"), Number: proto.Int32(23), Type: descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+						proto.SetExtension(o, pgv.E_Rules, &pgv.FieldRules{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Gte: proto.Int32(1), Lte: proto.Int32(10), IgnoreEmpty: new(true)}}})
 					})},
 				},
 			},
@@ -220,30 +223,31 @@ func TestExtractAllThreeDialectsAndAllRuleTypes(t *testing.T) {
 }
 
 func TestExtractDiagnosticsConflictsDupCodesAndInvalidRules(t *testing.T) {
+	t.Parallel()
 	msgOpts := &descriptorpb.MessageOptions{}
 	proto.SetExtension(msgOpts, valv1.E_Message, &valv1.MessageRules{
-		FieldMaskField: proto.String("missing_fm"),
+		FieldMaskField: new("missing_fm"),
 		Oneof:          []*valv1.MessageOneofRule{{Fields: []string{"no_such_field"}}},
-		Nested:         []*valv1.NestedFieldRule{{Path: "missing.path", Rules: &valv1.FieldRules{Required: proto.Bool(true)}}},
+		Nested:         []*valv1.NestedFieldRule{{Path: "missing.path", Rules: &valv1.FieldRules{Required: new(true)}}},
 	})
 
 	fdp := &descriptorpb.FileDescriptorProto{
-		Name:       proto.String("bad/v1/bad.proto"),
-		Package:    proto.String("bad.v1"),
-		Syntax:     proto.String("proto3"),
+		Name:       new("bad/v1/bad.proto"),
+		Package:    new("bad.v1"),
+		Syntax:     new("proto3"),
 		Dependency: []string{"val/v1/val.proto", "buf/validate/validate.proto"},
 		MessageType: []*descriptorpb.DescriptorProto{{
-			Name:    proto.String("BadMsg"),
+			Name:    new("BadMsg"),
 			Options: msgOpts,
 			Field: []*descriptorpb.FieldDescriptorProto{
 				// Conflicting type rules across dialects + duplicate code
-				{Name: proto.String("a"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-					proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Code: proto.String("DUP_CODE"), Type: &valv1.FieldRules_String_{String_: &valv1.StringRules{MinLen: proto.Uint64(5), MaxLen: proto.Uint64(2), Pattern: proto.String("[invalid")}}})
+				{Name: new("a"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Code: new("DUP_CODE"), Type: &valv1.FieldRules_String_{String_: &valv1.StringRules{MinLen: proto.Uint64(5), MaxLen: proto.Uint64(2), Pattern: new("[invalid")}}})
 					proto.SetExtension(o, bufvalidate.E_Field, &bufvalidate.FieldRules{Type: &bufvalidate.FieldRules_String_{String_: &bufvalidate.StringRules{MinLen: proto.Uint64(3)}}})
 				})},
 				// Type mismatch (int32 rule on string) + duplicate code
-				{Name: proto.String("b"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
-					proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Code: proto.String("DUP_CODE"), Type: &valv1.FieldRules_Int32{Int32: &valv1.Int32Rules{GreaterThan: &valv1.Int32Rules_Gt{Gt: 1}}}})
+				{Name: new("b"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fieldOpts(func(o *descriptorpb.FieldOptions) {
+					proto.SetExtension(o, valv1.E_Field, &valv1.FieldRules{Code: new("DUP_CODE"), Type: &valv1.FieldRules_Int32{Int32: &valv1.Int32Rules{GreaterThan: &valv1.Int32Rules_Gt{Gt: 1}}}})
 				})},
 			},
 		}},
@@ -256,12 +260,13 @@ func TestExtractDiagnosticsConflictsDupCodesAndInvalidRules(t *testing.T) {
 }
 
 func TestExtractBufAndPGVAllExtractorsAndDiffAllTypes(t *testing.T) {
+	t.Parallel()
 	now := timestamppb.New(time.Unix(1700000000, 0).UTC())
 	dur1 := durationpb.New(time.Second)
 	dur10 := durationpb.New(10 * time.Second)
 
 	// Exercise buf.validate extractors for all 22 types.
-	_ = extractBufFloat(&bufvalidate.FloatRules{Const: proto.Float32(1), LessThan: &bufvalidate.FloatRules_Lt{Lt: 5}, GreaterThan: &bufvalidate.FloatRules_Gt{Gt: 0}, In: []float32{1}, NotIn: []float32{2}, Finite: proto.Bool(true)})
+	_ = extractBufFloat(&bufvalidate.FloatRules{Const: proto.Float32(1), LessThan: &bufvalidate.FloatRules_Lt{Lt: 5}, GreaterThan: &bufvalidate.FloatRules_Gt{Gt: 0}, In: []float32{1}, NotIn: []float32{2}, Finite: new(true)})
 	_ = extractBufFloat(&bufvalidate.FloatRules{LessThan: &bufvalidate.FloatRules_Lte{Lte: 5}, GreaterThan: &bufvalidate.FloatRules_Gte{Gte: 0}})
 	_ = extractBufDouble(&bufvalidate.DoubleRules{Const: proto.Float64(1), LessThan: &bufvalidate.DoubleRules_Lt{Lt: 5}, GreaterThan: &bufvalidate.DoubleRules_Gt{Gt: 0}})
 	_ = extractBufDouble(&bufvalidate.DoubleRules{LessThan: &bufvalidate.DoubleRules_Lte{Lte: 5}, GreaterThan: &bufvalidate.DoubleRules_Gte{Gte: 0}})
@@ -384,10 +389,10 @@ func TestExtractBufAndPGVAllExtractorsAndDiffAllTypes(t *testing.T) {
 		{Type: &bufvalidate.FieldRules_Fixed64{Fixed64: &bufvalidate.Fixed64Rules{}}},
 		{Type: &bufvalidate.FieldRules_Sfixed32{Sfixed32: &bufvalidate.SFixed32Rules{}}},
 		{Type: &bufvalidate.FieldRules_Sfixed64{Sfixed64: &bufvalidate.SFixed64Rules{}}},
-		{Type: &bufvalidate.FieldRules_Bool{Bool: &bufvalidate.BoolRules{Const: proto.Bool(true)}}},
+		{Type: &bufvalidate.FieldRules_Bool{Bool: &bufvalidate.BoolRules{Const: new(true)}}},
 		{Type: &bufvalidate.FieldRules_String_{String_: &bufvalidate.StringRules{}}},
 		{Type: &bufvalidate.FieldRules_Bytes{Bytes: &bufvalidate.BytesRules{}}},
-		{Type: &bufvalidate.FieldRules_Enum{Enum: &bufvalidate.EnumRules{DefinedOnly: proto.Bool(true)}}},
+		{Type: &bufvalidate.FieldRules_Enum{Enum: &bufvalidate.EnumRules{DefinedOnly: new(true)}}},
 		{Type: &bufvalidate.FieldRules_Repeated{Repeated: &bufvalidate.RepeatedRules{MinItems: proto.Uint64(1)}}},
 		{Type: &bufvalidate.FieldRules_Map{Map: &bufvalidate.MapRules{MinPairs: proto.Uint64(1)}}},
 		{Type: &bufvalidate.FieldRules_Any{Any: &bufvalidate.AnyRules{In: []string{"x"}}}},
@@ -400,20 +405,20 @@ func TestExtractBufAndPGVAllExtractorsAndDiffAllTypes(t *testing.T) {
 
 	// Exercise PGV extractors across all PGV types.
 	for _, pr := range []*pgv.FieldRules{
-		{Message: &pgv.MessageRules{Required: proto.Bool(true)}, Type: &pgv.FieldRules_Float{Float: &pgv.FloatRules{Gt: proto.Float32(0), IgnoreEmpty: proto.Bool(true)}}},
-		{Message: &pgv.MessageRules{Skip: proto.Bool(true)}, Type: &pgv.FieldRules_Double{Double: &pgv.DoubleRules{Lte: proto.Float64(1), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Lt: proto.Int32(5), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Int64{Int64: &pgv.Int64Rules{Gte: proto.Int64(0), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Uint32{Uint32: &pgv.UInt32Rules{Gt: proto.Uint32(0), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Uint64{Uint64: &pgv.UInt64Rules{Lte: proto.Uint64(10), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Sint32{Sint32: &pgv.SInt32Rules{Const: proto.Int32(1), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Sint64{Sint64: &pgv.SInt64Rules{Const: proto.Int64(1), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Fixed32{Fixed32: &pgv.Fixed32Rules{Const: proto.Uint32(1), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Fixed64{Fixed64: &pgv.Fixed64Rules{Const: proto.Uint64(1), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Sfixed32{Sfixed32: &pgv.SFixed32Rules{Const: proto.Int32(1), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Sfixed64{Sfixed64: &pgv.SFixed64Rules{Const: proto.Int64(1), IgnoreEmpty: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_Bool{Bool: &pgv.BoolRules{Const: proto.Bool(true)}}},
-		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_Email{Email: true}, IgnoreEmpty: proto.Bool(true)}}},
+		{Message: &pgv.MessageRules{Required: new(true)}, Type: &pgv.FieldRules_Float{Float: &pgv.FloatRules{Gt: proto.Float32(0), IgnoreEmpty: new(true)}}},
+		{Message: &pgv.MessageRules{Skip: new(true)}, Type: &pgv.FieldRules_Double{Double: &pgv.DoubleRules{Lte: proto.Float64(1), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Lt: proto.Int32(5), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Int64{Int64: &pgv.Int64Rules{Gte: proto.Int64(0), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Uint32{Uint32: &pgv.UInt32Rules{Gt: proto.Uint32(0), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Uint64{Uint64: &pgv.UInt64Rules{Lte: proto.Uint64(10), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Sint32{Sint32: &pgv.SInt32Rules{Const: proto.Int32(1), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Sint64{Sint64: &pgv.SInt64Rules{Const: proto.Int64(1), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Fixed32{Fixed32: &pgv.Fixed32Rules{Const: proto.Uint32(1), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Fixed64{Fixed64: &pgv.Fixed64Rules{Const: proto.Uint64(1), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Sfixed32{Sfixed32: &pgv.SFixed32Rules{Const: proto.Int32(1), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Sfixed64{Sfixed64: &pgv.SFixed64Rules{Const: proto.Int64(1), IgnoreEmpty: new(true)}}},
+		{Type: &pgv.FieldRules_Bool{Bool: &pgv.BoolRules{Const: new(true)}}},
+		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_Email{Email: true}, IgnoreEmpty: new(true)}}},
 		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_Ip{Ip: true}}}},
 		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_Ipv4{Ipv4: true}}}},
 		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_Ipv6{Ipv6: true}}}},
@@ -423,15 +428,15 @@ func TestExtractBufAndPGVAllExtractorsAndDiffAllTypes(t *testing.T) {
 		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_Uuid{Uuid: true}}}},
 		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_WellKnownRegex{WellKnownRegex: pgv.KnownRegex_HTTP_HEADER_NAME}}}},
 		{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{WellKnown: &pgv.StringRules_WellKnownRegex{WellKnownRegex: pgv.KnownRegex_HTTP_HEADER_VALUE}}}},
-		{Type: &pgv.FieldRules_Bytes{Bytes: &pgv.BytesRules{Const: []byte("x"), Prefix: []byte("x"), Suffix: []byte("x"), Contains: []byte("x"), IgnoreEmpty: proto.Bool(true), WellKnown: &pgv.BytesRules_Ip{Ip: true}}}},
+		{Type: &pgv.FieldRules_Bytes{Bytes: &pgv.BytesRules{Const: []byte("x"), Prefix: []byte("x"), Suffix: []byte("x"), Contains: []byte("x"), IgnoreEmpty: new(true), WellKnown: &pgv.BytesRules_Ip{Ip: true}}}},
 		{Type: &pgv.FieldRules_Bytes{Bytes: &pgv.BytesRules{WellKnown: &pgv.BytesRules_Ipv4{Ipv4: true}}}},
 		{Type: &pgv.FieldRules_Bytes{Bytes: &pgv.BytesRules{WellKnown: &pgv.BytesRules_Ipv6{Ipv6: true}}}},
-		{Type: &pgv.FieldRules_Enum{Enum: &pgv.EnumRules{DefinedOnly: proto.Bool(true), In: []int32{1}}}},
-		{Type: &pgv.FieldRules_Repeated{Repeated: &pgv.RepeatedRules{MinItems: proto.Uint64(1), Unique: proto.Bool(true), IgnoreEmpty: proto.Bool(true), Items: &pgv.FieldRules{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Gt: proto.Int32(0)}}}}}},
-		{Type: &pgv.FieldRules_Map{Map: &pgv.MapRules{MinPairs: proto.Uint64(1), NoSparse: proto.Bool(true), IgnoreEmpty: proto.Bool(true), Keys: &pgv.FieldRules{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{MinLen: proto.Uint64(1)}}}, Values: &pgv.FieldRules{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Gt: proto.Int32(0)}}}}}},
-		{Type: &pgv.FieldRules_Any{Any: &pgv.AnyRules{Required: proto.Bool(true), In: []string{"a"}}}},
-		{Type: &pgv.FieldRules_Duration{Duration: &pgv.DurationRules{Required: proto.Bool(true), Const: dur1, Lt: dur10, Gt: dur1, Lte: dur10, Gte: dur1, In: []*durationpb.Duration{dur1}, NotIn: []*durationpb.Duration{dur10}}}},
-		{Type: &pgv.FieldRules_Timestamp{Timestamp: &pgv.TimestampRules{Required: proto.Bool(true), Const: now, Lt: now, Lte: now, Gt: now, Gte: now, LtNow: proto.Bool(true), GtNow: proto.Bool(true), Within: dur10}}},
+		{Type: &pgv.FieldRules_Enum{Enum: &pgv.EnumRules{DefinedOnly: new(true), In: []int32{1}}}},
+		{Type: &pgv.FieldRules_Repeated{Repeated: &pgv.RepeatedRules{MinItems: proto.Uint64(1), Unique: new(true), IgnoreEmpty: new(true), Items: &pgv.FieldRules{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Gt: proto.Int32(0)}}}}}},
+		{Type: &pgv.FieldRules_Map{Map: &pgv.MapRules{MinPairs: proto.Uint64(1), NoSparse: new(true), IgnoreEmpty: new(true), Keys: &pgv.FieldRules{Type: &pgv.FieldRules_String_{String_: &pgv.StringRules{MinLen: proto.Uint64(1)}}}, Values: &pgv.FieldRules{Type: &pgv.FieldRules_Int32{Int32: &pgv.Int32Rules{Gt: proto.Int32(0)}}}}}},
+		{Type: &pgv.FieldRules_Any{Any: &pgv.AnyRules{Required: new(true), In: []string{"a"}}}},
+		{Type: &pgv.FieldRules_Duration{Duration: &pgv.DurationRules{Required: new(true), Const: dur1, Lt: dur10, Gt: dur1, Lte: dur10, Gte: dur1, In: []*durationpb.Duration{dur1}, NotIn: []*durationpb.Duration{dur10}}}},
+		{Type: &pgv.FieldRules_Timestamp{Timestamp: &pgv.TimestampRules{Required: new(true), Const: now, Lt: now, Lte: now, Gt: now, Gte: now, LtNow: new(true), GtNow: new(true), Within: dur10}}},
 	} {
 		_ = extractPGVFieldRules(pr)
 	}
@@ -588,7 +593,7 @@ func TestExtractBufAndPGVAllExtractorsAndDiffAllTypes(t *testing.T) {
 		Oneofs: []*Oneof{{Name: "o", Required: true, Code: "NEW_OO"}},
 		CEL:    []*CELRule{{ID: "c1", Expression: "false"}, {ID: "c2", Expression: "true"}},
 		Fields: []*Field{
-			{Name: "f1", Number: 1, Rules: &FieldRules{Float: &NumericRules[float32]{RulePrefix: "float", Gte: &f5, Lte: &f1, Finite: proto.Bool(true)}}},
+			{Name: "f1", Number: 1, Rules: &FieldRules{Float: &NumericRules[float32]{RulePrefix: "float", Gte: &f5, Lte: &f1, Finite: new(true)}}},
 			{Name: "f2", Number: 2, Rules: &FieldRules{Double: &NumericRules[float64]{RulePrefix: "double", Gt: &d5, Lt: &d1}}},
 			{Name: "f3", Number: 3, Rules: &FieldRules{Int64: &NumericRules[int64]{RulePrefix: "int64", Gte: &i5}}},
 			{Name: "f4", Number: 4, Rules: &FieldRules{UInt32: &NumericRules[uint32]{RulePrefix: "uint32", Lte: &uu1}}},

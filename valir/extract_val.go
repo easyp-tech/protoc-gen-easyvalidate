@@ -3,50 +3,58 @@ package valir
 import (
 	"fmt"
 	"maps"
-	"time"
 
 	"github.com/easyp-tech/protoc-gen-easyvalidate/valir/valv1"
 )
 
-func applyValMessageRules(m *Message, vm *valv1.MessageRules) {
+func applyValMessageRules(msg *Message, vm *valv1.MessageRules) {
 	if vm == nil {
 		return
 	}
-	if vm.FieldMaskField != nil && *vm.FieldMaskField != "" {
-		m.FieldMaskField = *vm.FieldMaskField
+	if vm.FieldMaskField != nil && vm.GetFieldMaskField() != "" {
+		msg.FieldMaskField = vm.GetFieldMaskField()
 	}
 	if len(vm.GetDefaultContexts()) > 0 {
-		m.DefaultContexts = append([]string(nil), vm.GetDefaultContexts()...)
+		msg.DefaultContexts = append([]string(nil), vm.GetDefaultContexts()...)
 	}
-	for _, r := range vm.GetCel() {
-		if r == nil {
+	appendValMessageCEL(msg, vm)
+	appendValMessageOneofs(msg, vm.GetOneof())
+	appendValNestedRules(msg, vm.GetNested())
+}
+
+func appendValMessageCEL(msg *Message, vm *valv1.MessageRules) {
+	for _, rule := range vm.GetCel() {
+		if rule == nil {
 			continue
 		}
-		cr := &CELRule{
-			ID:           r.GetId(),
-			Message:      r.GetMessage(),
-			Expression:   r.GetExpression(),
-			Contexts:     append([]string(nil), r.GetContexts()...),
-			SkipContexts: append([]string(nil), r.GetSkipContexts()...),
-			Shadow:       r.GetShadow(),
+		celRule := &CELRule{
+			ID:           rule.GetId(),
+			Message:      rule.GetMessage(),
+			Expression:   rule.GetExpression(),
+			Contexts:     append([]string(nil), rule.GetContexts()...),
+			SkipContexts: append([]string(nil), rule.GetSkipContexts()...),
+			Shadow:       rule.GetShadow(),
 		}
-		if r.Code != nil && *r.Code != "" {
-			cr.Code = *r.Code
-			cr.CustomCode = true
+		if rule.Code != nil && rule.GetCode() != "" {
+			celRule.Code = rule.GetCode()
+			celRule.CustomCode = true
 		}
-		m.CEL = append(m.CEL, cr)
+		msg.CEL = append(msg.CEL, celRule)
 	}
 	for _, expr := range vm.GetCelExpression() {
-		m.CEL = append(m.CEL, &CELRule{
+		msg.CEL = append(msg.CEL, &CELRule{
 			ID:         expr,
 			Expression: expr,
 		})
 	}
-	for _, mo := range vm.GetOneof() {
+}
+
+func appendValMessageOneofs(msg *Message, oneofs []*valv1.MessageOneofRule) {
+	for _, mo := range oneofs {
 		if mo == nil {
 			continue
 		}
-		m.MessageOneofs = append(m.MessageOneofs, &MessageOneofRule{
+		msg.MessageOneofs = append(msg.MessageOneofs, &MessageOneofRule{
 			Fields:       append([]string(nil), mo.GetFields()...),
 			Required:     mo.GetRequired(),
 			Code:         mo.GetCode(),
@@ -54,11 +62,14 @@ func applyValMessageRules(m *Message, vm *valv1.MessageRules) {
 			Dialect:      DialectValV1,
 		})
 	}
-	for _, nr := range vm.GetNested() {
+}
+
+func appendValNestedRules(msg *Message, nested []*valv1.NestedFieldRule) {
+	for _, nr := range nested {
 		if nr == nil || nr.GetPath() == "" || nr.GetRules() == nil {
 			continue
 		}
-		m.NestedRules = append(m.NestedRules, &NestedFieldRule{
+		msg.NestedRules = append(msg.NestedRules, &NestedFieldRule{
 			Path:  nr.GetPath(),
 			Rules: extractValFieldRules(nr.GetRules()),
 		})
@@ -69,7 +80,7 @@ func extractValFieldRules(vr *valv1.FieldRules) *FieldRules {
 	if vr == nil {
 		return nil
 	}
-	r := &FieldRules{
+	rules := &FieldRules{
 		Dialect:       DialectValV1,
 		Required:      vr.GetRequired(),
 		Ignore:        mapValIgnore(vr.GetIgnore()),
@@ -81,125 +92,155 @@ func extractValFieldRules(vr *valv1.FieldRules) *FieldRules {
 		Shadow:        vr.GetShadow(),
 	}
 	if len(vr.GetRuleCodes()) > 0 {
-		r.RuleCodes = make(map[string]string, len(vr.GetRuleCodes()))
-		maps.Copy(r.RuleCodes, vr.GetRuleCodes())
+		rules.RuleCodes = make(map[string]string, len(vr.GetRuleCodes()))
+		maps.Copy(rules.RuleCodes, vr.GetRuleCodes())
 	}
 	if len(vr.GetRuleMessages()) > 0 {
-		r.RuleMessages = make(map[string]string, len(vr.GetRuleMessages()))
-		maps.Copy(r.RuleMessages, vr.GetRuleMessages())
+		rules.RuleMessages = make(map[string]string, len(vr.GetRuleMessages()))
+		maps.Copy(rules.RuleMessages, vr.GetRuleMessages())
 	}
-	for idx, c := range vr.GetCel() {
-		if c == nil {
+	appendValFieldCEL(rules, vr)
+	applyValFieldTypeRules(rules, vr.GetType())
+
+	return rules
+}
+
+func appendValFieldCEL(rules *FieldRules, vr *valv1.FieldRules) {
+	for idx, cel := range vr.GetCel() {
+		if cel == nil {
 			continue
 		}
-		cr := &CELRule{
-			ID:           c.GetId(),
-			Message:      c.GetMessage(),
-			Expression:   c.GetExpression(),
-			Contexts:     append([]string(nil), c.GetContexts()...),
-			SkipContexts: append([]string(nil), c.GetSkipContexts()...),
-			Shadow:       c.GetShadow(),
+		celRule := &CELRule{
+			ID:           cel.GetId(),
+			Message:      cel.GetMessage(),
+			Expression:   cel.GetExpression(),
+			Contexts:     append([]string(nil), cel.GetContexts()...),
+			SkipContexts: append([]string(nil), cel.GetSkipContexts()...),
+			Shadow:       cel.GetShadow(),
 			RulePathSpec: fmt.Sprintf("cel[%d]", idx),
 		}
-		if c.Code != nil && *c.Code != "" {
-			cr.Code = *c.Code
-			cr.CustomCode = true
+		if cel.Code != nil && cel.GetCode() != "" {
+			celRule.Code = cel.GetCode()
+			celRule.CustomCode = true
 		}
-		r.CEL = append(r.CEL, cr)
+		rules.CEL = append(rules.CEL, celRule)
 	}
 	for idx, expr := range vr.GetCelExpression() {
-		r.CEL = append(r.CEL, &CELRule{
+		rules.CEL = append(rules.CEL, &CELRule{
 			ID:           expr,
 			Expression:   expr,
 			RulePathSpec: fmt.Sprintf("cel_expression[%d]", idx),
 		})
 	}
+}
 
-	switch t := vr.GetType().(type) {
+func applyValFieldTypeRules(rules *FieldRules, ruleType any) {
+	if applyValNumericTypeRules(rules, ruleType) {
+		return
+	}
+	applyValOtherTypeRules(rules, ruleType)
+}
+
+func applyValNumericTypeRules(rules *FieldRules, ruleType any) bool {
+	switch typed := ruleType.(type) {
 	case *valv1.FieldRules_Float:
-		r.Float = extractValFloat(t.Float)
+		rules.Float = extractValFloat(typed.Float)
 	case *valv1.FieldRules_Double:
-		r.Double = extractValDouble(t.Double)
+		rules.Double = extractValDouble(typed.Double)
 	case *valv1.FieldRules_Int32:
-		r.Int32 = extractValInt32("int32", t.Int32)
+		rules.Int32 = extractValInt32("int32", typed.Int32)
 	case *valv1.FieldRules_Int64:
-		r.Int64 = extractValInt64("int64", t.Int64)
+		rules.Int64 = extractValInt64("int64", typed.Int64)
 	case *valv1.FieldRules_Uint32:
-		r.UInt32 = extractValUInt32("uint32", t.Uint32)
+		rules.UInt32 = extractValUInt32("uint32", typed.Uint32)
 	case *valv1.FieldRules_Uint64:
-		r.UInt64 = extractValUInt64("uint64", t.Uint64)
+		rules.UInt64 = extractValUInt64("uint64", typed.Uint64)
 	case *valv1.FieldRules_Sint32:
-		r.Int32 = extractValSInt32("sint32", t.Sint32)
+		rules.Int32 = extractValSInt32("sint32", typed.Sint32)
 	case *valv1.FieldRules_Sint64:
-		r.Int64 = extractValSInt64("sint64", t.Sint64)
+		rules.Int64 = extractValSInt64("sint64", typed.Sint64)
 	case *valv1.FieldRules_Fixed32:
-		r.UInt32 = extractValFixed32("fixed32", t.Fixed32)
+		rules.UInt32 = extractValFixed32("fixed32", typed.Fixed32)
 	case *valv1.FieldRules_Fixed64:
-		r.UInt64 = extractValFixed64("fixed64", t.Fixed64)
+		rules.UInt64 = extractValFixed64("fixed64", typed.Fixed64)
 	case *valv1.FieldRules_Sfixed32:
-		r.Int32 = extractValSFixed32("sfixed32", t.Sfixed32)
+		rules.Int32 = extractValSFixed32("sfixed32", typed.Sfixed32)
 	case *valv1.FieldRules_Sfixed64:
-		r.Int64 = extractValSFixed64("sfixed64", t.Sfixed64)
+		rules.Int64 = extractValSFixed64("sfixed64", typed.Sfixed64)
+	default:
+		return false
+	}
+
+	return true
+}
+
+func applyValOtherTypeRules(rules *FieldRules, ruleType any) {
+	switch typed := ruleType.(type) {
 	case *valv1.FieldRules_Bool:
-		if t.Bool != nil {
-			r.Bool = &BoolRules{Const: t.Bool.Const}
+		if typed.Bool != nil {
+			rules.Bool = &BoolRules{Const: typed.Bool.Const}
 		}
 	case *valv1.FieldRules_String_:
-		r.String = extractValString(t.String_)
+		rules.String = extractValString(typed.String_)
 	case *valv1.FieldRules_Bytes:
-		r.Bytes = extractValBytes(t.Bytes)
+		rules.Bytes = extractValBytes(typed.Bytes)
 	case *valv1.FieldRules_Enum:
-		if t.Enum != nil {
-			r.Enum = &EnumRules{
-				Const:       t.Enum.Const,
-				DefinedOnly: t.Enum.GetDefinedOnly(),
-				In:          append([]int32(nil), t.Enum.GetIn()...),
-				NotIn:       append([]int32(nil), t.Enum.GetNotIn()...),
+		if typed.Enum != nil {
+			rules.Enum = &EnumRules{
+				Const:       typed.Enum.Const,
+				DefinedOnly: typed.Enum.GetDefinedOnly(),
+				In:          append([]int32(nil), typed.Enum.GetIn()...),
+				NotIn:       append([]int32(nil), typed.Enum.GetNotIn()...),
 			}
 		}
 	case *valv1.FieldRules_Repeated:
-		if t.Repeated != nil {
-			r.Repeated = &RepeatedRules{
-				MinItems: t.Repeated.MinItems,
-				MaxItems: t.Repeated.MaxItems,
-				Unique:   t.Repeated.GetUnique(),
-				Items:    extractValFieldRules(t.Repeated.GetItems()),
+		if typed.Repeated != nil {
+			rules.Repeated = &RepeatedRules{
+				MinItems: typed.Repeated.MinItems,
+				MaxItems: typed.Repeated.MaxItems,
+				Unique:   typed.Repeated.GetUnique(),
+				Items:    extractValFieldRules(typed.Repeated.GetItems()),
 			}
 		}
 	case *valv1.FieldRules_Map:
-		if t.Map != nil {
-			r.Map = &MapRules{
-				MinPairs: t.Map.MinPairs,
-				MaxPairs: t.Map.MaxPairs,
-				Keys:     extractValFieldRules(t.Map.GetKeys()),
-				Values:   extractValFieldRules(t.Map.GetValues()),
+		if typed.Map != nil {
+			rules.Map = &MapRules{
+				MinPairs: typed.Map.MinPairs,
+				MaxPairs: typed.Map.MaxPairs,
+				Keys:     extractValFieldRules(typed.Map.GetKeys()),
+				Values:   extractValFieldRules(typed.Map.GetValues()),
 			}
 		}
 	case *valv1.FieldRules_Any:
-		if t.Any != nil {
-			r.Any = &AnyRules{
-				In:    append([]string(nil), t.Any.GetIn()...),
-				NotIn: append([]string(nil), t.Any.GetNotIn()...),
+		if typed.Any != nil {
+			rules.Any = &AnyRules{
+				In:    append([]string(nil), typed.Any.GetIn()...),
+				NotIn: append([]string(nil), typed.Any.GetNotIn()...),
 			}
 		}
 	case *valv1.FieldRules_Duration:
-		r.Duration = extractValDuration(t.Duration)
+		rules.Duration = extractValDuration(typed.Duration)
 	case *valv1.FieldRules_Timestamp:
-		r.Timestamp = extractValTimestamp(t.Timestamp)
+		rules.Timestamp = extractValTimestamp(typed.Timestamp)
 	case *valv1.FieldRules_FieldMask:
-		if t.FieldMask != nil {
-			fm := &FieldMaskRules{
-				In:    append([]string(nil), t.FieldMask.GetIn()...),
-				NotIn: append([]string(nil), t.FieldMask.GetNotIn()...),
-			}
-			if t.FieldMask.GetConst() != nil {
-				fm.HasConst = true
-				fm.Const = append([]string(nil), t.FieldMask.GetConst().GetPaths()...)
-			}
-			r.FieldMask = fm
-		}
+		rules.FieldMask = extractValFieldMask(typed.FieldMask)
 	}
-	return r
+}
+
+func extractValFieldMask(raw *valv1.FieldMaskRules) *FieldMaskRules {
+	if raw == nil {
+		return nil
+	}
+	fm := &FieldMaskRules{
+		In:    append([]string(nil), raw.GetIn()...),
+		NotIn: append([]string(nil), raw.GetNotIn()...),
+	}
+	if raw.GetConst() != nil {
+		fm.HasConst = true
+		fm.Const = append([]string(nil), raw.GetConst().GetPaths()...)
+	}
+
+	return fm
 }
 
 func mapValIgnore(ig valv1.Ignore) IgnoreMode {
@@ -213,452 +254,510 @@ func mapValIgnore(ig valv1.Ignore) IgnoreMode {
 	}
 }
 
-func extractValFloat(v *valv1.FloatRules) *NumericRules[float32] {
-	if v == nil {
+func extractValFloat(raw *valv1.FloatRules) *NumericRules[float32] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[float32]{
-		RulePrefix: "float",
-		Const:      v.Const,
-		Finite:     v.Finite,
-		In:         append([]float32(nil), v.GetIn()...),
-		NotIn:      append([]float32(nil), v.GetNotIn()...),
+	num := &NumericRules[float32]{
+		RulePrefix: rulePrefixFloat,
+		Const:      raw.Const,
+		Finite:     raw.Finite,
+		In:         append([]float32(nil), raw.GetIn()...),
+		NotIn:      append([]float32(nil), raw.GetNotIn()...),
 	}
-	switch x := v.GetLessThan().(type) {
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.FloatRules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.FloatRules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.FloatRules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.FloatRules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValDouble(v *valv1.DoubleRules) *NumericRules[float64] {
-	if v == nil {
+func extractValDouble(raw *valv1.DoubleRules) *NumericRules[float64] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[float64]{
-		RulePrefix: "double",
-		Const:      v.Const,
-		Finite:     v.Finite,
-		In:         append([]float64(nil), v.GetIn()...),
-		NotIn:      append([]float64(nil), v.GetNotIn()...),
+	num := &NumericRules[float64]{
+		RulePrefix: rulePrefixDouble,
+		Const:      raw.Const,
+		Finite:     raw.Finite,
+		In:         append([]float64(nil), raw.GetIn()...),
+		NotIn:      append([]float64(nil), raw.GetNotIn()...),
 	}
-	switch x := v.GetLessThan().(type) {
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.DoubleRules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.DoubleRules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.DoubleRules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.DoubleRules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValInt32(prefix string, v *valv1.Int32Rules) *NumericRules[int32] {
-	if v == nil {
+func extractValInt32(prefix string, raw *valv1.Int32Rules) *NumericRules[int32] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[int32]{RulePrefix: prefix, Const: v.Const, In: append([]int32(nil), v.GetIn()...), NotIn: append([]int32(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[int32]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]int32(nil), raw.GetIn()...),
+		NotIn:      append([]int32(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.Int32Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.Int32Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.Int32Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.Int32Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValInt64(prefix string, v *valv1.Int64Rules) *NumericRules[int64] {
-	if v == nil {
+func extractValInt64(prefix string, raw *valv1.Int64Rules) *NumericRules[int64] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[int64]{RulePrefix: prefix, Const: v.Const, In: append([]int64(nil), v.GetIn()...), NotIn: append([]int64(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[int64]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]int64(nil), raw.GetIn()...),
+		NotIn:      append([]int64(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.Int64Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.Int64Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.Int64Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.Int64Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValUInt32(prefix string, v *valv1.UInt32Rules) *NumericRules[uint32] {
-	if v == nil {
+func extractValUInt32(prefix string, raw *valv1.UInt32Rules) *NumericRules[uint32] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[uint32]{RulePrefix: prefix, Const: v.Const, In: append([]uint32(nil), v.GetIn()...), NotIn: append([]uint32(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[uint32]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]uint32(nil), raw.GetIn()...),
+		NotIn:      append([]uint32(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.UInt32Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.UInt32Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.UInt32Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.UInt32Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValUInt64(prefix string, v *valv1.UInt64Rules) *NumericRules[uint64] {
-	if v == nil {
+func extractValUInt64(prefix string, raw *valv1.UInt64Rules) *NumericRules[uint64] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[uint64]{RulePrefix: prefix, Const: v.Const, In: append([]uint64(nil), v.GetIn()...), NotIn: append([]uint64(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[uint64]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]uint64(nil), raw.GetIn()...),
+		NotIn:      append([]uint64(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.UInt64Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.UInt64Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.UInt64Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.UInt64Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValSInt32(prefix string, v *valv1.SInt32Rules) *NumericRules[int32] {
-	if v == nil {
+func extractValSInt32(prefix string, raw *valv1.SInt32Rules) *NumericRules[int32] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[int32]{RulePrefix: prefix, Const: v.Const, In: append([]int32(nil), v.GetIn()...), NotIn: append([]int32(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[int32]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]int32(nil), raw.GetIn()...),
+		NotIn:      append([]int32(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.SInt32Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.SInt32Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.SInt32Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.SInt32Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValSInt64(prefix string, v *valv1.SInt64Rules) *NumericRules[int64] {
-	if v == nil {
+func extractValSInt64(prefix string, raw *valv1.SInt64Rules) *NumericRules[int64] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[int64]{RulePrefix: prefix, Const: v.Const, In: append([]int64(nil), v.GetIn()...), NotIn: append([]int64(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[int64]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]int64(nil), raw.GetIn()...),
+		NotIn:      append([]int64(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.SInt64Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.SInt64Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.SInt64Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.SInt64Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValFixed32(prefix string, v *valv1.Fixed32Rules) *NumericRules[uint32] {
-	if v == nil {
+func extractValFixed32(prefix string, raw *valv1.Fixed32Rules) *NumericRules[uint32] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[uint32]{RulePrefix: prefix, Const: v.Const, In: append([]uint32(nil), v.GetIn()...), NotIn: append([]uint32(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[uint32]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]uint32(nil), raw.GetIn()...),
+		NotIn:      append([]uint32(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.Fixed32Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.Fixed32Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.Fixed32Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.Fixed32Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValFixed64(prefix string, v *valv1.Fixed64Rules) *NumericRules[uint64] {
-	if v == nil {
+func extractValFixed64(prefix string, raw *valv1.Fixed64Rules) *NumericRules[uint64] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[uint64]{RulePrefix: prefix, Const: v.Const, In: append([]uint64(nil), v.GetIn()...), NotIn: append([]uint64(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[uint64]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]uint64(nil), raw.GetIn()...),
+		NotIn:      append([]uint64(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.Fixed64Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.Fixed64Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.Fixed64Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.Fixed64Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValSFixed32(prefix string, v *valv1.SFixed32Rules) *NumericRules[int32] {
-	if v == nil {
+func extractValSFixed32(prefix string, raw *valv1.SFixed32Rules) *NumericRules[int32] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[int32]{RulePrefix: prefix, Const: v.Const, In: append([]int32(nil), v.GetIn()...), NotIn: append([]int32(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[int32]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]int32(nil), raw.GetIn()...),
+		NotIn:      append([]int32(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.SFixed32Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.SFixed32Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.SFixed32Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.SFixed32Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValSFixed64(prefix string, v *valv1.SFixed64Rules) *NumericRules[int64] {
-	if v == nil {
+func extractValSFixed64(prefix string, raw *valv1.SFixed64Rules) *NumericRules[int64] {
+	if raw == nil {
 		return nil
 	}
-	n := &NumericRules[int64]{RulePrefix: prefix, Const: v.Const, In: append([]int64(nil), v.GetIn()...), NotIn: append([]int64(nil), v.GetNotIn()...)}
-	switch x := v.GetLessThan().(type) {
+	num := &NumericRules[int64]{
+		RulePrefix: prefix,
+		Const:      raw.Const,
+		In:         append([]int64(nil), raw.GetIn()...),
+		NotIn:      append([]int64(nil), raw.GetNotIn()...),
+	}
+	switch bound := raw.GetLessThan().(type) {
 	case *valv1.SFixed64Rules_Lt:
-		n.Lt = &x.Lt
+		num.Lt = &bound.Lt
 	case *valv1.SFixed64Rules_Lte:
-		n.Lte = &x.Lte
+		num.Lte = &bound.Lte
 	}
-	switch x := v.GetGreaterThan().(type) {
+	switch bound := raw.GetGreaterThan().(type) {
 	case *valv1.SFixed64Rules_Gt:
-		n.Gt = &x.Gt
+		num.Gt = &bound.Gt
 	case *valv1.SFixed64Rules_Gte:
-		n.Gte = &x.Gte
+		num.Gte = &bound.Gte
 	}
-	return n
+
+	return num
 }
 
-func extractValString(v *valv1.StringRules) *StringRules {
-	if v == nil {
+func extractValString(raw *valv1.StringRules) *StringRules {
+	if raw == nil {
 		return nil
 	}
-	s := &StringRules{
-		Const:       v.Const,
-		Len:         v.Len,
-		MinLen:      v.MinLen,
-		MaxLen:      v.MaxLen,
-		LenBytes:    v.LenBytes,
-		MinBytes:    v.MinBytes,
-		MaxBytes:    v.MaxBytes,
-		Pattern:     v.Pattern,
-		Prefix:      v.Prefix,
-		Suffix:      v.Suffix,
-		Contains:    v.Contains,
-		NotContains: v.NotContains,
-		In:          append([]string(nil), v.GetIn()...),
-		NotIn:       append([]string(nil), v.GetNotIn()...),
-		Strict:      v.Strict,
+	str := &StringRules{
+		Const:       raw.Const,
+		Len:         raw.Len,
+		MinLen:      raw.MinLen,
+		MaxLen:      raw.MaxLen,
+		LenBytes:    raw.LenBytes,
+		MinBytes:    raw.MinBytes,
+		MaxBytes:    raw.MaxBytes,
+		Pattern:     raw.Pattern,
+		Prefix:      raw.Prefix,
+		Suffix:      raw.Suffix,
+		Contains:    raw.Contains,
+		NotContains: raw.NotContains,
+		In:          append([]string(nil), raw.GetIn()...),
+		NotIn:       append([]string(nil), raw.GetNotIn()...),
+		Strict:      raw.Strict,
 	}
-	switch wk := v.GetWellKnown().(type) {
+	applyValStringWellKnown(str, raw.GetWellKnown())
+
+	return str
+}
+
+func applyValStringWellKnown(str *StringRules, wellKnown any) {
+	switch wk := wellKnown.(type) {
 	case *valv1.StringRules_Email:
-		s.Email = wk.Email
+		str.Email = wk.Email
 	case *valv1.StringRules_Hostname:
-		s.Hostname = wk.Hostname
+		str.Hostname = wk.Hostname
 	case *valv1.StringRules_Ip:
-		s.IP = wk.Ip
+		str.IP = wk.Ip
 	case *valv1.StringRules_Ipv4:
-		s.IPv4 = wk.Ipv4
+		str.IPv4 = wk.Ipv4
 	case *valv1.StringRules_Ipv6:
-		s.IPv6 = wk.Ipv6
+		str.IPv6 = wk.Ipv6
 	case *valv1.StringRules_Uri:
-		s.URI = wk.Uri
+		str.URI = wk.Uri
 	case *valv1.StringRules_UriRef:
-		s.URIRef = wk.UriRef
+		str.URIRef = wk.UriRef
 	case *valv1.StringRules_Address:
-		s.Address = wk.Address
+		str.Address = wk.Address
 	case *valv1.StringRules_Uuid:
-		s.UUID = wk.Uuid
+		str.UUID = wk.Uuid
 	case *valv1.StringRules_Tuuid:
-		s.TUUID = wk.Tuuid
+		str.TUUID = wk.Tuuid
 	case *valv1.StringRules_IpWithPrefixlen:
-		s.IPWithPrefixLen = wk.IpWithPrefixlen
+		str.IPWithPrefixLen = wk.IpWithPrefixlen
 	case *valv1.StringRules_Ipv4WithPrefixlen:
-		s.IPv4WithPrefixLn = wk.Ipv4WithPrefixlen
+		str.IPv4WithPrefixLn = wk.Ipv4WithPrefixlen
 	case *valv1.StringRules_Ipv6WithPrefixlen:
-		s.IPv6WithPrefixLn = wk.Ipv6WithPrefixlen
+		str.IPv6WithPrefixLn = wk.Ipv6WithPrefixlen
 	case *valv1.StringRules_IpPrefix:
-		s.IPPrefix = wk.IpPrefix
+		str.IPPrefix = wk.IpPrefix
 	case *valv1.StringRules_Ipv4Prefix:
-		s.IPv4Prefix = wk.Ipv4Prefix
+		str.IPv4Prefix = wk.Ipv4Prefix
 	case *valv1.StringRules_Ipv6Prefix:
-		s.IPv6Prefix = wk.Ipv6Prefix
+		str.IPv6Prefix = wk.Ipv6Prefix
 	case *valv1.StringRules_HostAndPort:
-		s.HostAndPort = wk.HostAndPort
+		str.HostAndPort = wk.HostAndPort
 	case *valv1.StringRules_Ulid:
-		s.ULID = wk.Ulid
+		str.ULID = wk.Ulid
 	case *valv1.StringRules_ProtobufFqn:
-		s.ProtobufFQN = wk.ProtobufFqn
+		str.ProtobufFQN = wk.ProtobufFqn
 	case *valv1.StringRules_ProtobufDotFqn:
-		s.ProtobufDotFQN = wk.ProtobufDotFqn
+		str.ProtobufDotFQN = wk.ProtobufDotFqn
 	case *valv1.StringRules_WellKnownRegex:
 		switch wk.WellKnownRegex {
+		case valv1.KnownRegex_KNOWN_REGEX_UNSPECIFIED:
 		case valv1.KnownRegex_KNOWN_REGEX_HTTP_HEADER_NAME:
-			s.WellKnownRegex = KnownRegexHTTPHeaderName
+			str.WellKnownRegex = KnownRegexHTTPHeaderName
 		case valv1.KnownRegex_KNOWN_REGEX_HTTP_HEADER_VALUE:
-			s.WellKnownRegex = KnownRegexHTTPHeaderValue
+			str.WellKnownRegex = KnownRegexHTTPHeaderValue
 		}
 	}
-	return s
 }
 
-func extractValBytes(v *valv1.BytesRules) *BytesRules {
-	if v == nil {
+func extractValBytes(raw *valv1.BytesRules) *BytesRules {
+	if raw == nil {
 		return nil
 	}
-	b := &BytesRules{
-		Len:     v.Len,
-		MinLen:  v.MinLen,
-		MaxLen:  v.MaxLen,
-		Pattern: v.Pattern,
-		In:      cloneByteSlices(v.GetIn()),
-		NotIn:   cloneByteSlices(v.GetNotIn()),
+	out := &BytesRules{
+		Len:     raw.Len,
+		MinLen:  raw.MinLen,
+		MaxLen:  raw.MaxLen,
+		Pattern: raw.Pattern,
+		In:      cloneByteSlices(raw.GetIn()),
+		NotIn:   cloneByteSlices(raw.GetNotIn()),
 	}
-	if v.Const != nil {
-		b.HasConst = true
-		b.Const = append([]byte(nil), v.Const...)
+	if raw.Const != nil {
+		out.HasConst = true
+		out.Const = append([]byte(nil), raw.GetConst()...)
 	}
-	if v.Prefix != nil {
-		b.HasPrefix = true
-		b.Prefix = append([]byte(nil), v.Prefix...)
+	if raw.Prefix != nil {
+		out.HasPrefix = true
+		out.Prefix = append([]byte(nil), raw.GetPrefix()...)
 	}
-	if v.Suffix != nil {
-		b.HasSuffix = true
-		b.Suffix = append([]byte(nil), v.Suffix...)
+	if raw.Suffix != nil {
+		out.HasSuffix = true
+		out.Suffix = append([]byte(nil), raw.GetSuffix()...)
 	}
-	if v.Contains != nil {
-		b.HasContains = true
-		b.Contains = append([]byte(nil), v.Contains...)
+	if raw.Contains != nil {
+		out.HasContains = true
+		out.Contains = append([]byte(nil), raw.GetContains()...)
 	}
-	switch wk := v.GetWellKnown().(type) {
+	switch wk := raw.GetWellKnown().(type) {
 	case *valv1.BytesRules_Ip:
-		b.IP = wk.Ip
+		out.IP = wk.Ip
 	case *valv1.BytesRules_Ipv4:
-		b.IPv4 = wk.Ipv4
+		out.IPv4 = wk.Ipv4
 	case *valv1.BytesRules_Ipv6:
-		b.IPv6 = wk.Ipv6
+		out.IPv6 = wk.Ipv6
 	case *valv1.BytesRules_Uuid:
-		b.UUID = wk.Uuid
+		out.UUID = wk.Uuid
 	}
-	return b
-}
 
-func extractValDuration(v *valv1.DurationRules) *DurationRules {
-	if v == nil {
-		return nil
-	}
-	d := &DurationRules{}
-	if v.GetConst() != nil {
-		val := v.GetConst().AsDuration()
-		d.Const = &val
-	}
-	switch x := v.GetLessThan().(type) {
-	case *valv1.DurationRules_Lt:
-		val := x.Lt.AsDuration()
-		d.Lt = &val
-	case *valv1.DurationRules_Lte:
-		val := x.Lte.AsDuration()
-		d.Lte = &val
-	}
-	switch x := v.GetGreaterThan().(type) {
-	case *valv1.DurationRules_Gt:
-		val := x.Gt.AsDuration()
-		d.Gt = &val
-	case *valv1.DurationRules_Gte:
-		val := x.Gte.AsDuration()
-		d.Gte = &val
-	}
-	for _, item := range v.GetIn() {
-		d.In = append(d.In, item.AsDuration())
-	}
-	for _, item := range v.GetNotIn() {
-		d.NotIn = append(d.NotIn, item.AsDuration())
-	}
-	return d
-}
-
-func extractValTimestamp(v *valv1.TimestampRules) *TimestampRules {
-	if v == nil {
-		return nil
-	}
-	ts := &TimestampRules{}
-	if v.GetConst() != nil {
-		val := v.GetConst().AsTime()
-		ts.Const = &val
-	}
-	switch x := v.GetLessThan().(type) {
-	case *valv1.TimestampRules_Lt:
-		val := x.Lt.AsTime()
-		ts.Lt = &val
-	case *valv1.TimestampRules_Lte:
-		val := x.Lte.AsTime()
-		ts.Lte = &val
-	case *valv1.TimestampRules_LtNow:
-		ts.LtNow = x.LtNow
-	}
-	switch x := v.GetGreaterThan().(type) {
-	case *valv1.TimestampRules_Gt:
-		val := x.Gt.AsTime()
-		ts.Gt = &val
-	case *valv1.TimestampRules_Gte:
-		val := x.Gte.AsTime()
-		ts.Gte = &val
-	case *valv1.TimestampRules_GtNow:
-		ts.GtNow = x.GtNow
-	}
-	if v.GetWithin() != nil {
-		val := v.GetWithin().AsDuration()
-		ts.Within = &val
-	}
-	return ts
-}
-
-func cloneByteSlices(in [][]byte) [][]byte {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([][]byte, len(in))
-	for i, b := range in {
-		out[i] = append([]byte(nil), b...)
-	}
 	return out
 }
 
-func ptrDuration(d time.Duration) *time.Duration { return &d }
-func ptrTime(t time.Time) *time.Time             { return &t }
+func extractValDuration(raw *valv1.DurationRules) *DurationRules {
+	if raw == nil {
+		return nil
+	}
+	dur := &DurationRules{}
+	if raw.GetConst() != nil {
+		dur.Const = new(raw.GetConst().AsDuration())
+	}
+	switch bound := raw.GetLessThan().(type) {
+	case *valv1.DurationRules_Lt:
+		dur.Lt = new(bound.Lt.AsDuration())
+	case *valv1.DurationRules_Lte:
+		dur.Lte = new(bound.Lte.AsDuration())
+	}
+	switch bound := raw.GetGreaterThan().(type) {
+	case *valv1.DurationRules_Gt:
+		dur.Gt = new(bound.Gt.AsDuration())
+	case *valv1.DurationRules_Gte:
+		dur.Gte = new(bound.Gte.AsDuration())
+	}
+	for _, item := range raw.GetIn() {
+		dur.In = append(dur.In, item.AsDuration())
+	}
+	for _, item := range raw.GetNotIn() {
+		dur.NotIn = append(dur.NotIn, item.AsDuration())
+	}
+
+	return dur
+}
+
+func extractValTimestamp(raw *valv1.TimestampRules) *TimestampRules {
+	if raw == nil {
+		return nil
+	}
+	ts := &TimestampRules{}
+	if raw.GetConst() != nil {
+		ts.Const = new(raw.GetConst().AsTime())
+	}
+	switch bound := raw.GetLessThan().(type) {
+	case *valv1.TimestampRules_Lt:
+		ts.Lt = new(bound.Lt.AsTime())
+	case *valv1.TimestampRules_Lte:
+		ts.Lte = new(bound.Lte.AsTime())
+	case *valv1.TimestampRules_LtNow:
+		ts.LtNow = bound.LtNow
+	}
+	switch bound := raw.GetGreaterThan().(type) {
+	case *valv1.TimestampRules_Gt:
+		ts.Gt = new(bound.Gt.AsTime())
+	case *valv1.TimestampRules_Gte:
+		ts.Gte = new(bound.Gte.AsTime())
+	case *valv1.TimestampRules_GtNow:
+		ts.GtNow = bound.GtNow
+	}
+	if raw.GetWithin() != nil {
+		ts.Within = new(raw.GetWithin().AsDuration())
+	}
+
+	return ts
+}
+
+func cloneByteSlices(input [][]byte) [][]byte {
+	if len(input) == 0 {
+		return nil
+	}
+	out := make([][]byte, len(input))
+	for idx, item := range input {
+		out[idx] = append([]byte(nil), item...)
+	}
+
+	return out
+}

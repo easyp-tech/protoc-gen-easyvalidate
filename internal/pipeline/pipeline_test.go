@@ -39,14 +39,16 @@ func runPipelineOnFile(t *testing.T, relProtoPath, param string, compilerMajor i
 	// Simulate easyp v1.2.0 / service dockerSmoke (no SourceFileDescriptors, varying CompilerVersion).
 	req.SourceFileDescriptors = nil
 	req.CompilerVersion = &pluginpb.Version{
-		Major: proto.Int32(compilerMajor),
+		Major: new(compilerMajor),
 		Minor: proto.Int32(0),
 		Patch: proto.Int32(0),
 	}
+
 	return pipeline.Run(req)
 }
 
 func TestGoldenSnapshots(t *testing.T) {
+	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -67,18 +69,19 @@ func TestGoldenSnapshots(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			resp := runPipelineOnFile(t, tc.protoPath, tc.param, 29)
 			if resp.GetError() != "" {
 				t.Fatalf("pipeline error: %s", resp.GetError())
 			}
-			if len(resp.File) != 1 {
-				t.Fatalf("expected 1 generated file, got %d", len(resp.File))
+			if len(resp.GetFile()) != 1 {
+				t.Fatalf("expected 1 generated file, got %d", len(resp.GetFile()))
 			}
-			got := []byte(resp.File[0].GetContent())
+			got := []byte(resp.GetFile()[0].GetContent())
 
 			// Determinism check: second run must produce byte-identical output.
 			resp2 := runPipelineOnFile(t, tc.protoPath, tc.param, 1)
-			if !bytes.Equal(got, []byte(resp2.File[0].GetContent())) {
+			if !bytes.Equal(got, []byte(resp2.GetFile()[0].GetContent())) {
 				t.Fatalf("non-deterministic output between runs")
 			}
 
@@ -90,6 +93,7 @@ func TestGoldenSnapshots(t *testing.T) {
 				if err := os.WriteFile(goldenPath, got, 0o644); err != nil {
 					t.Fatal(err)
 				}
+
 				return
 			}
 			want, err := os.ReadFile(goldenPath)
@@ -104,6 +108,7 @@ func TestGoldenSnapshots(t *testing.T) {
 }
 
 func TestCompatMatrixAndFailFastDiagnostics(t *testing.T) {
+	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -127,18 +132,19 @@ func TestCompatMatrixAndFailFastDiagnostics(t *testing.T) {
 		}
 		req.SourceFileDescriptors = nil
 		req.CompilerVersion = &pluginpb.Version{Major: proto.Int32(29), Minor: proto.Int32(0)}
+
 		return pipeline.Run(req)
 	}
 
 	// 1. Service dockerSmoke probe (empty proto, emit_empty=true vs false).
 	probeSrc := `syntax = "proto3"; package probe.v1; option go_package = "example.com/probev1;probev1"; message Probe { string x = 1; }`
 	rTrue := compileMem(probeSrc, "paths=source_relative,emit_empty=true")
-	if rTrue.GetError() != "" || len(rTrue.File) != 1 {
-		t.Fatalf("emit_empty=true failed: err=%q files=%d", rTrue.GetError(), len(rTrue.File))
+	if rTrue.GetError() != "" || len(rTrue.GetFile()) != 1 {
+		t.Fatalf("emit_empty=true failed: err=%q files=%d", rTrue.GetError(), len(rTrue.GetFile()))
 	}
 	rFalse := compileMem(probeSrc, "paths=source_relative,emit_empty=false")
-	if rFalse.GetError() != "" || len(rFalse.File) != 0 {
-		t.Fatalf("emit_empty=false failed: err=%q files=%d", rFalse.GetError(), len(rFalse.File))
+	if rFalse.GetError() != "" || len(rFalse.GetFile()) != 0 {
+		t.Fatalf("emit_empty=false failed: err=%q files=%d", rFalse.GetError(), len(rFalse.GetFile()))
 	}
 
 	// 2. Duplicate custom error code fails fast by default, succeeds with unique_codes=off.

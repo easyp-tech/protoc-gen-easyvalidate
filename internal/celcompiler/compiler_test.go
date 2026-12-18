@@ -38,6 +38,7 @@ func compileProtoFixture(t *testing.T, protoSrc string) (*valir.File, []valir.Di
 	for _, fd := range fds {
 		if fd.Path() == "test/v1/test.proto" {
 			target = fd
+
 			break
 		}
 	}
@@ -47,10 +48,12 @@ func compileProtoFixture(t *testing.T, protoSrc string) (*valir.File, []valir.Di
 		t.Fatalf("NewFromDescriptors: %v", err)
 	}
 	diags = append(diags, comp.CompileFile(irFiles[0])...)
+
 	return irFiles[0], diags
 }
 
 func TestCompileValidAOTCELAndHoistRegex(t *testing.T) {
+	t.Parallel()
 	src := `
 syntax = "proto3";
 package test.v1;
@@ -101,6 +104,7 @@ message Booking {
 }
 
 func TestCompileFailFastOnMissingFieldAndBadType(t *testing.T) {
+	t.Parallel()
 	src := `
 syntax = "proto3";
 package test.v1;
@@ -129,6 +133,7 @@ message Bad {
 }
 
 func TestCompileFailFastOnUnsupportedDynamicConstruct(t *testing.T) {
+	t.Parallel()
 	src := `
 syntax = "proto3";
 package test.v1;

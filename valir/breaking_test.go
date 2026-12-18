@@ -5,6 +5,7 @@ import (
 )
 
 func TestDiffBreakingRulesAndCodes(t *testing.T) {
+	t.Parallel()
 	u64 := func(v uint64) *uint64 { return &v }
 	i32 := func(v int32) *int32 { return &v }
 	str := func(v string) *string { return &v }

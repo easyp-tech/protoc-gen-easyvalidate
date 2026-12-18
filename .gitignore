@@ -4,5 +4,7 @@ dist/
 .tmp/
 *.out
 coverage.txt
+go.work
+go.work.sum
 /protoc-gen-easyvalidate
 /conformance-executor

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/easyp-tech/easyprotoc/protoc"
-	"google.golang.org/protobuf/proto"
 	pluginpb "google.golang.org/protobuf/types/pluginpb"
 
 	"github.com/easyp-tech/protoc-gen-easyvalidate/internal/pipeline"
@@ -16,6 +15,7 @@ import (
 // TestFullTypeAndCELPipelineCoverage exercises every rule type, CEL operator,
 // comprehension, and codegen branch through the complete 6-phase pipeline.
 func TestFullTypeAndCELPipelineCoverage(t *testing.T) {
+	t.Parallel()
 	src := `
 syntax = "proto3";
 package fullcov.v1;
@@ -151,7 +151,7 @@ message KitchenSink {
 	if resp.GetError() != "" {
 		t.Fatalf("pipeline.Run error: %s", resp.GetError())
 	}
-	if len(resp.File) != 1 || !strings.Contains(resp.File[0].GetContent(), "func (m *KitchenSink) ValidateWithState") {
+	if len(resp.GetFile()) != 1 || !strings.Contains(resp.GetFile()[0].GetContent(), "func (m *KitchenSink) ValidateWithState") {
 		t.Fatalf("unexpected generated file output")
 	}
 
@@ -168,7 +168,7 @@ message KitchenSink {
 		"unique_codes=bogus",
 		"lang=rust",
 	} {
-		badReq := &pluginpb.CodeGeneratorRequest{Parameter: proto.String(badParam)}
+		badReq := &pluginpb.CodeGeneratorRequest{Parameter: new(badParam)}
 		if r := pipeline.Run(badReq); r.GetError() == "" {
 			t.Fatalf("expected error on bad option %q", badParam)
 		}

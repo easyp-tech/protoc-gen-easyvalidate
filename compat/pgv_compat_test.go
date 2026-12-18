@@ -11,6 +11,7 @@ import (
 )
 
 func TestPGVCompatSemantics(t *testing.T) {
+	t.Parallel()
 	emptyAlias := ""
 	valid := &pgvcompatv1.LegacyAccount{
 		Email:       "owner@easyp.tech",

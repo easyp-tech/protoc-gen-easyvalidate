@@ -22,6 +22,7 @@ import (
 
 func validOrder() *allrulesv1.CreateOrderRequest {
 	t0 := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+
 	return &allrulesv1.CreateOrderRequest{
 		Id:          "550e8400-e29b-41d4-a716-446655440000",
 		Email:       "alice@easyp.tech",
@@ -126,7 +127,7 @@ func TestContextsFieldMaskShadowAndUniqueCodes(t *testing.T) {
 	// 5. Nested rule & CEL message rule & NaN check.
 	bad := validOrder()
 	bad.Shipping.PostalCode = "ABC"
-	bad.DeliverBy = bad.CreatedAt
+	bad.DeliverBy = bad.GetCreatedAt()
 	bad.Weights = []float64{math.NaN()}
 	err = bad.ValidateAll()
 	if !errors.As(err, &ve) {
@@ -164,9 +165,9 @@ func TestMutualRecursionAndEmitEmpty(t *testing.T) {
 
 func TestOpaqueAPIGeneratedCode(t *testing.T) {
 	u := opaquev1.OpaqueUser_builder{
-		Email:  proto.String("dev@easyp.tech"),
+		Email:  new("dev@easyp.tech"),
 		Age:    proto.Int32(30),
-		Handle: proto.String("@edgar"),
+		Handle: new("@edgar"),
 	}.Build()
 	if err := u.Validate(); err != nil {
 		t.Fatalf("expected valid OpaqueUser, got %v", err)
@@ -182,9 +183,9 @@ func TestOpaqueAPIGeneratedCode(t *testing.T) {
 	}
 
 	bad := opaquev1.OpaqueUser_builder{
-		Email:  proto.String("bad"),
+		Email:  new("bad"),
 		Age:    proto.Int32(10),
-		Handle: proto.String("@x"),
+		Handle: new("@x"),
 	}.Build()
 	err := bad.ValidateAll()
 	var ve *validateruntime.ValidationError
@@ -198,13 +199,13 @@ func TestOpaqueAPIGeneratedCode(t *testing.T) {
 
 func TestProto2Compat(t *testing.T) {
 	okMsg := &proto2compatv1.LegacyProto2{
-		Email: proto.String("p2@easyp.tech"),
+		Email: new("p2@easyp.tech"),
 	}
 	if err := okMsg.Validate(); err != nil {
 		t.Fatalf("expected valid proto2 msg with unset optional fields, got %v", err)
 	}
 	badMsg := &proto2compatv1.LegacyProto2{
-		Name:  proto.String("x"),
+		Name:  new("x"),
 		Count: proto.Int32(0),
 	}
 	err := badMsg.ValidateAll()

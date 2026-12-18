@@ -4,18 +4,100 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  unit-and-compat:
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            valir/go.sum
+            validateruntime/go.sum
+            compat/go.sum
+            benchmarks/go.sum
+            examples/basic_go/go.sum
+            testdata/compat/v0.1.0/go.sum
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          skip-cache: false
+          args: --config .golangci.yml ./...
+
+      - name: Lint submodules
+        run: |
+          for mod in valir validateruntime compat benchmarks examples/basic_go testdata/compat/v0.1.0; do
+            echo "==> golangci-lint ${mod}"
+            (cd "${mod}" && golangci-lint run --config "${GITHUB_WORKSPACE}/.golangci.yml" ./...)
+          done
+
+  security:
+    name: Security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            valir/go.sum
+            validateruntime/go.sum
+
+      - name: Run govulncheck
+        run: |
+          for mod in . valir validateruntime; do
+            echo "==> govulncheck ${mod}"
+            (cd "${mod}" && go run golang.org/x/vuln/cmd/govulncheck@latest ./...)
+          done
+
+      - name: Scan repository dependencies with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+
+  unit-and-compat:
+    name: Unit & Compat
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            valir/go.sum
+            validateruntime/go.sum
+            compat/go.sum
+            examples/basic_go/go.sum
+            testdata/compat/v0.1.0/go.sum
 
       - name: Verify dependency cleanliness (valir & validateruntime)
         run: |
@@ -59,13 +141,19 @@ jobs:
         run: sh scripts/check-install.sh
 
   conformance:
+    name: Conformance
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            valir/go.sum
+            validateruntime/go.sum
 
       - name: Install protoc
         uses: arduino/setup-protoc@v3

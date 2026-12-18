@@ -30,67 +30,172 @@ func TestZeroAllocHotPathState(t *testing.T) {
 	}
 }
 
-func TestFormatValidators(t *testing.T) {
-	if !IsEmail("alice+1@example.com") || !IsEmail(".@example.com") || !IsEmail("a@0.1.2") || IsEmail("") || IsEmail("bad@") || IsEmail("a@b.") || IsEmail("a@b@c") || IsEmail("a@-b.com") || IsEmail("a@b-.com") || IsEmail("a@b..c") || IsEmail("a b@c.com") {
-		t.Fatal("IsEmail failed")
-	}
-	if !IsUUID("550e8400-e29b-41d4-a716-446655440000") || IsUUID("550e8400e29b41d4a716446655440000") || IsUUID("550e8400x29b-41d4-a716-446655440000") || IsUUID("550e8400-e29b-41d4-a716-44665544000g") {
-		t.Fatal("IsUUID failed")
-	}
-	if !IsTUUID("550e8400e29b41d4a716446655440000") || IsTUUID("550e8400-e29b-41d4-a716-446655440000") || IsTUUID("550e8400e29b41d4a71644665544000g") {
-		t.Fatal("IsTUUID failed")
-	}
+func TestFormatValidatorsIdentity(t *testing.T) {
+	assertBoolCases(t, "IsEmail", IsEmail, []boolCase{
+		{"alice+1@example.com", true},
+		{".@example.com", true},
+		{"a@0.1.2", true},
+		{"", false},
+		{"bad@", false},
+		{"a@b.", false},
+		{"a@.b", false},
+		{"a@b@c", false},
+		{"a@-b.com", false},
+		{"a@b-.com", false},
+		{"a@b..c", false},
+		{"a b@c.com", false},
+	})
+	assertBoolCases(t, "IsUUID", IsUUID, []boolCase{
+		{"550e8400-e29b-41d4-a716-446655440000", true},
+		{"550e8400e29b41d4a716446655440000", false},
+		{"550e8400x29b-41d4-a716-446655440000", false},
+		{"550e8400-e29b-41d4-a716-44665544000g", false},
+	})
+	assertBoolCases(t, "IsTUUID", IsTUUID, []boolCase{
+		{"550e8400e29b41d4a716446655440000", true},
+		{"550e8400-e29b-41d4-a716-446655440000", false},
+		{"550e8400e29b41d4a71644665544000g", false},
+	})
+	assertBoolCases(t, "IsULID", IsULID, []boolCase{
+		{"01ARZ3NDEKTSV4RRFFQ69G5FAV", true},
+		{"01arz3ndektsv4rrffq69g5fav", true},
+		{"short", false},
+		{"81ARZ3NDEKTSV4RRFFQ69G5FAV", false},
+		{"01ARZ3NDEKTSV4RRFFQ69G5FAI", false},
+		{"01ARZ3NDEKTSV4RRFFQ69G5FA!", false},
+	})
 	if !IsUUIDBytes(make([]byte, 16)) || IsUUIDBytes(make([]byte, 15)) {
 		t.Fatal("IsUUIDBytes failed")
 	}
-	if !IsULID("01ARZ3NDEKTSV4RRFFQ69G5FAV") || !IsULID("01arz3ndektsv4rrffq69g5fav") || IsULID("short") || IsULID("81ARZ3NDEKTSV4RRFFQ69G5FAV") || IsULID("01ARZ3NDEKTSV4RRFFQ69G5FAI") || IsULID("01ARZ3NDEKTSV4RRFFQ69G5FA!") {
-		t.Fatal("IsULID failed")
-	}
-	if !IsHostname("api.easyp.tech") || !IsHostname("api.easyp.tech.") || IsHostname("") || IsHostname(".") || IsHostname("-bad.com") || IsHostname("bad-.com") || IsHostname("a..b.com") || IsHostname("123.456") || IsHostname("bad_host.com") || IsHostname(strings.Repeat("a", 64)+".com") {
-		t.Fatal("IsHostname failed")
-	}
-	if !IsIP("192.168.1.1") || !IsIP("::1") || !IsIPv4("192.168.1.1") || IsIPv4("::1") || !IsIPv6("2001:db8::1") || !IsIPv6("::1%eth0") || IsIPv6("") || IsIPv6("::1%") || IsIPv6("::1%\x00") {
-		t.Fatal("IsIP failed")
-	}
-	if !IsIPVersion("1.2.3.4", 0) || !IsIPVersion("1.2.3.4", 4) || !IsIPVersion("::1", 6) || IsIPVersion("1.2.3.4", 6) || IsIPVersion("1.2.3.4", 9) {
+}
+
+func TestFormatValidatorsNetwork(t *testing.T) {
+	assertBoolCases(t, "IsHostname", IsHostname, []boolCase{
+		{"api.easyp.tech", true},
+		{"api.easyp.tech.", true},
+		{"", false},
+		{".", false},
+		{"..", false},
+		{".example.com", false},
+		{"-bad.com", false},
+		{"bad-.com", false},
+		{"a..b.com", false},
+		{"123.456", false},
+		{"bad_host.com", false},
+		{strings.Repeat("a", 64) + ".com", false},
+	})
+	assertBoolCases(t, "IsIP", IsIP, []boolCase{{"192.168.1.1", true}, {"::1", true}})
+	assertBoolCases(t, "IsIPv4", IsIPv4, []boolCase{{"192.168.1.1", true}, {"::1", false}})
+	assertBoolCases(t, "IsIPv6", IsIPv6, []boolCase{
+		{"2001:db8::1", true}, {"::1%eth0", true}, {"", false}, {"::1%", false}, {"::1%\x00", false},
+	})
+	assertBoolCases(t, "IsAddress", IsAddress, []boolCase{
+		{"1.2.3.4", true}, {"easyp.tech", true}, {"bad host", false},
+	})
+	if !IsIPVersion("1.2.3.4", 0) || !IsIPVersion("1.2.3.4", 4) || !IsIPVersion("::1", 6) ||
+		IsIPVersion("1.2.3.4", 6) || IsIPVersion("1.2.3.4", 9) {
 		t.Fatal("IsIPVersion failed")
 	}
-	if !IsIPBytes(make([]byte, 4)) || !IsIPBytes(make([]byte, 16)) || IsIPBytes(make([]byte, 3)) || !IsIPv4Bytes(make([]byte, 4)) || !IsIPv6Bytes(make([]byte, 16)) {
+	if !IsIPBytes(make([]byte, 4)) || !IsIPBytes(make([]byte, 16)) || IsIPBytes(make([]byte, 3)) ||
+		!IsIPv4Bytes(make([]byte, 4)) || !IsIPv6Bytes(make([]byte, 16)) {
 		t.Fatal("IsIPBytes failed")
 	}
-	if !IsIPPrefix("10.0.0.0/8") || !IsIPv4Prefix("10.0.0.0/8") || !IsIPv6Prefix("2001:db8::/32") || IsIPPrefix("10.0.0.1/8") || IsIPPrefix("10.0.0.0%z/8") || IsIPPrefix("bad") || !IsIPWithPrefixLen("10.0.0.1/8") || !IsIPv4WithPrefixLen("10.0.0.1/8") || !IsIPv6WithPrefixLen("2001:db8::1/32") || IsIPPrefixCheck("10.0.0.0/8", 6, true) || IsIPPrefixCheck("2001:db8::/32", 4, true) || IsIPPrefixCheck("10.0.0.0/8", 5, true) {
+	if !IsIPPrefix("10.0.0.0/8") || !IsIPv4Prefix("10.0.0.0/8") || !IsIPv6Prefix("2001:db8::/32") ||
+		IsIPPrefix("10.0.0.1/8") || IsIPPrefix("10.0.0.0%z/8") || IsIPPrefix("bad") ||
+		!IsIPWithPrefixLen("10.0.0.1/8") || !IsIPv4WithPrefixLen("10.0.0.1/8") || !IsIPv6WithPrefixLen("2001:db8::1/32") ||
+		IsIPPrefixCheck("10.0.0.0/8", 6, true) || IsIPPrefixCheck("2001:db8::/32", 4, true) || IsIPPrefixCheck("10.0.0.0/8", 5, true) {
 		t.Fatal("IsIPPrefix failed")
 	}
-	if !IsAddress("1.2.3.4") || !IsAddress("easyp.tech") || IsAddress("bad host") {
-		t.Fatal("IsAddress failed")
-	}
-	if !IsHostAndPort("example.com:443", true) || !IsHostAndPort("127.0.0.1:0", true) || !IsHostAndPort("[2001:db8::1]:8080", true) || !IsHostAndPort("[::1%eth0]", false) || !IsHostAndPort("[::0%00]]", false) || IsHostAndPort("", false) || IsHostAndPort("example.com", true) || !IsHostAndPort("example.com", false) || IsHostAndPort("example.com:080", true) || IsHostAndPort("example.com:99999", true) || IsHostAndPort("example.com:abc", true) || IsHostAndPort("[::1", false) || IsHostAndPort("[::1]x", false) || IsHostAndPort("[bad]:80", true) || IsHostAndPort("bad host:80", true) {
-		t.Fatal("IsHostAndPort failed")
-	}
-	if !IsURI("https://user:pass@easyp.tech:443/docs/%20a?q=1#top") || !IsURI("https://[::1%25eth0%C3%A9]:80/p") || !IsURI("https://[v1.fe80::a+en1]/p") || !IsURI("urn:isbn:0451450523") || IsURI("") || IsURI("1http://a") || IsURI("/relative/path") || IsURI("https://[::1%eth0]") || IsURI("https://[::1%25]") || IsURI("https://[::1%25%c3x%96]") || IsURI("https://foo%c3x%96") || IsURI("https://foo:abc/p") || IsURI("https://user%zz@host/p") || IsURI("https://host/bad%zz") || IsURI("https://host/?bad%zz") || IsURI("https://host/#bad%zz") || IsURI("https://[v1.bad space]/p") || IsURI("https://[v.]") {
-		t.Fatal("IsURI failed")
-	}
-	if !IsURIRef("") || !IsURIRef("/relative/path") || !IsURIRef("https://easyp.tech") || !IsURIRef("a/b:c") || IsURIRef(":") || IsURIRef("1a:b") {
-		t.Fatal("IsURIRef failed")
-	}
-	if !IsProtobufFQN("orders.v1.Order") || IsProtobufFQN("") || IsProtobufFQN(".orders.v1.Order") || IsProtobufFQN("orders..Order") || IsProtobufFQN("1bad") || IsProtobufFQN("a.b!") || !IsProtobufDotFQN(".orders.v1.Order") || IsProtobufDotFQN("orders.v1.Order") {
-		t.Fatal("IsProtobufFQN failed")
-	}
-	if !IsHTTPHeaderName("X-Request-Id", true) || !IsHTTPHeaderName(":path", true) || IsHTTPHeaderName("", true) || IsHTTPHeaderName(":", true) || IsHTTPHeaderName("Bad Header", true) || !IsHTTPHeaderName("Loose Header", false) || IsHTTPHeaderName("bad\r\n", false) {
-		t.Fatal("IsHTTPHeaderName failed")
-	}
-	if !IsHTTPHeaderValue("hello\tworld", true) || IsHTTPHeaderValue("bad\r\nheader", true) || IsHTTPHeaderValue("bad\x7f", true) || !IsHTTPHeaderValue("loose\x7f", false) || IsHTTPHeaderValue("bad\n", false) {
-		t.Fatal("IsHTTPHeaderValue failed")
-	}
-	if !IsFinite32(1.5) || IsFinite32(float32(math.NaN())) || IsFinite32(float32(math.Inf(1))) || !IsFinite64(1.5) || IsFinite64(math.NaN()) || IsFinite64(math.Inf(-1)) {
+}
+
+func TestFormatValidatorsHostAndURI(t *testing.T) {
+	assertBoolCases(t, "IsHostAndPort(req)", func(str string) bool { return IsHostAndPort(str, true) }, []boolCase{
+		{"example.com:443", true},
+		{"127.0.0.1:0", true},
+		{"[2001:db8::1]:8080", true},
+		{"example.com", false},
+		{"example.com:080", false},
+		{"example.com:99999", false},
+		{"example.com:abc", false},
+		{"[bad]:80", false},
+		{"bad host:80", false},
+	})
+	assertBoolCases(t, "IsHostAndPort(opt)", func(str string) bool { return IsHostAndPort(str, false) }, []boolCase{
+		{"[::1%eth0]", true},
+		{"[::0%00]]", true},
+		{"example.com", true},
+		{"", false},
+		{"[::1", false},
+		{"[::1]x", false},
+	})
+	assertBoolCases(t, "IsURI", IsURI, []boolCase{
+		{"https://user:pass@easyp.tech:443/docs/%20a?q=1#top", true},
+		{"https://[::1%25eth0%C3%A9]:80/p", true},
+		{"https://[v1.fe80::a+en1]/p", true},
+		{"urn:isbn:0451450523", true},
+		{"", false},
+		{"1http://a", false},
+		{"/relative/path", false},
+		{"https://[::1%eth0]", false},
+		{"https://[::1%25]", false},
+		{"https://[::1%25%c3x%96]", false},
+		{"https://foo%c3x%96", false},
+		{"https://foo:abc/p", false},
+		{"https://user%zz@host/p", false},
+		{"https://host/bad%zz", false},
+		{"https://host/?bad%zz", false},
+		{"https://host/#bad%zz", false},
+		{"https://[v1.bad space]/p", false},
+		{"https://[v.]", false},
+	})
+	assertBoolCases(t, "IsURIRef", IsURIRef, []boolCase{
+		{"", true},
+		{"/relative/path", true},
+		{"https://easyp.tech", true},
+		{"a/b:c", true},
+		{":", false},
+		{"1a:b", false},
+	})
+}
+
+func TestFormatValidatorsProtoHTTPAndMisc(t *testing.T) {
+	assertBoolCases(t, "IsProtobufFQN", IsProtobufFQN, []boolCase{
+		{"orders.v1.Order", true},
+		{"", false},
+		{".orders.v1.Order", false},
+		{"orders..Order", false},
+		{"1bad", false},
+		{"a.b!", false},
+	})
+	assertBoolCases(t, "IsProtobufDotFQN", IsProtobufDotFQN, []boolCase{
+		{".orders.v1.Order", true}, {"orders.v1.Order", false},
+	})
+	assertBoolCases(t, "IsHTTPHeaderName(strict)", func(str string) bool { return IsHTTPHeaderName(str, true) }, []boolCase{
+		{"X-Request-Id", true}, {":path", true}, {"", false}, {":", false}, {"Bad Header", false},
+	})
+	assertBoolCases(t, "IsHTTPHeaderName(loose)", func(str string) bool { return IsHTTPHeaderName(str, false) }, []boolCase{
+		{"Loose Header", true}, {"bad\r\n", false},
+	})
+	assertBoolCases(t, "IsHTTPHeaderValue(strict)", func(str string) bool { return IsHTTPHeaderValue(str, true) }, []boolCase{
+		{"hello\tworld", true}, {"bad\r\nheader", false}, {"bad\x7f", false},
+	})
+	assertBoolCases(t, "IsHTTPHeaderValue(loose)", func(str string) bool { return IsHTTPHeaderValue(str, false) }, []boolCase{
+		{"loose\x7f", true}, {"bad\n", false},
+	})
+	if !IsFinite32(1.5) || IsFinite32(float32(math.NaN())) || IsFinite32(float32(math.Inf(1))) ||
+		!IsFinite64(1.5) || IsFinite64(math.NaN()) || IsFinite64(math.Inf(-1)) {
 		t.Fatal("IsFinite failed")
 	}
-	if !IsInfFloat64(math.Inf(1), 0) || !IsInfFloat64(math.Inf(1), 1) || IsInfFloat64(math.Inf(1), -1) || !IsInfFloat64(math.Inf(-1), -1) || IsInfFloat64(1.0, 0) {
+	if !IsInfFloat64(math.Inf(1), 0) || !IsInfFloat64(math.Inf(1), 1) || IsInfFloat64(math.Inf(1), -1) ||
+		!IsInfFloat64(math.Inf(-1), -1) || IsInfFloat64(1.0, 0) {
 		t.Fatal("IsInfFloat64 failed")
 	}
 	if !IsValidUTF8([]byte("ok")) || IsValidUTF8([]byte{0xff}) || UTF8Len("привет") != 6 {
 		t.Fatal("UTF8 helpers failed")
 	}
+}
+
+func TestUniqueFieldMaskAndCELFormat(t *testing.T) {
 	if !UniqueComparable([]int32{1, 2, 3}) || UniqueComparable([]int32{1, 2, 1}) || !UniqueComparable([]int32{1}) {
 		t.Fatal("UniqueComparable small failed")
 	}
@@ -125,12 +230,13 @@ func TestFormatValidators(t *testing.T) {
 	if !FieldMaskMatchesAny("a.b", []string{"a"}) || !FieldMaskMatchesAny("a", []string{"a"}) || FieldMaskMatchesAny("ab", []string{"a"}) {
 		t.Fatal("FieldMaskMatchesAny failed")
 	}
-	if got := CELFormat("hi %s %d %d %d %d %f %x %X %% %z %s", "ed", int64(1), uint64(2), int32(3), uint32(4), 1.5, 10, 10, "extra"); !strings.Contains(got, "hi ed 1 2 3 4 1.500000 a A % extra %s") {
+	got := CELFormat("hi %s %d %d %d %d %f %x %X %% %z %s", "ed", int64(1), uint64(2), int32(3), uint32(4), 1.5, 10, 10, "extra")
+	if !strings.Contains(got, "hi ed 1 2 3 4 1.500000 a A % extra %s") {
 		t.Fatalf("CELFormat unexpected: %q", got)
 	}
 }
 
-func TestStateOverflowErrorsAndOptions(t *testing.T) {
+func TestStateOptionsAndOverflow(t *testing.T) {
 	fixedNow := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	cfg := BuildConfig(
 		WithFailFast(false),
@@ -147,17 +253,16 @@ func TestStateOverflowErrorsAndOptions(t *testing.T) {
 	if !st.Now().Equal(fixedNow) {
 		t.Fatal("Now mismatch")
 	}
-	// Default Now() lazy load when HasNow is false.
 	stNow := NewState(DefaultAllConfig())
 	if stNow.Now().IsZero() {
 		t.Fatal("lazy Now() returned zero")
 	}
 
 	// Push >8 path elements and >4 skip scopes to cover overflow slices.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		st.PushField(FieldPathElement{FieldNumber: int32(i + 1), FieldName: "f"})
 	}
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		st.PushSkips([]string{"hidden"})
 	}
 	if !st.ShouldSkipField("hidden") {
@@ -172,19 +277,21 @@ func TestStateOverflowErrorsAndOptions(t *testing.T) {
 	st.SetTopStringKey("k")
 	st.AddViolation("r3", "r3", "C3", "msg3", false, true)
 	st.ClearTopSubscript()
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		st.PopSkips()
 	}
-	st.PopSkips() // safe no-op on empty
-	for i := 0; i < 10; i++ {
+	st.PopSkips()
+	for range 10 {
 		st.PopField()
 	}
-	st.PopField() // safe no-op on empty
-
-	// Message-level violation (empty FieldPath).
+	st.PopField()
 	st.AddViolation("msg.rule", "", "C_MSG", "msg err", false, false)
 
-	err := st.Err()
+	assertValidationError(t, st.Err())
+}
+
+func assertValidationError(t *testing.T, err error) {
+	t.Helper()
 	var ve *ValidationError
 	if !errors.As(err, &ve) {
 		t.Fatalf("expected ValidationError, got %v", err)
@@ -198,27 +305,29 @@ func TestStateOverflowErrorsAndOptions(t *testing.T) {
 	if !strings.Contains(ve.Error(), "[C1]") || !strings.Contains(ve.Error(), "[C_MSG]") {
 		t.Fatalf("unexpected Error string: %s", ve.Error())
 	}
+}
 
-	// Single-violation Error formatting & nil safety.
+func TestValidationErrorFormattingAndRuntimeError(t *testing.T) {
 	var nilVE *ValidationError
-	if nilVE.HasCode("x") || nilVE.HasRuleID("x") || nilVE.Codes() != nil || nilVE.Unwrap() != nil || nilVE.FieldViolations() != nil || nilVE.Error() != "validation error" {
+	if nilVE.HasCode("x") || nilVE.HasRuleID("x") || nilVE.Codes() != nil ||
+		nilVE.Unwrap() != nil || nilVE.FieldViolations() != nil || nilVE.Error() != "validation error" {
 		t.Fatal("nil ValidationError methods failed")
 	}
 	single := &ValidationError{Violations: []*Violation{{Message: "only msg"}}}
 	if single.Error() != "validation error: only msg" {
 		t.Fatalf("unexpected single error: %q", single.Error())
 	}
-	if FormatFieldPath([]FieldPathElement{
+	gotPath := FormatFieldPath([]FieldPathElement{
 		{FieldName: "a", Subscript: SubscriptIntKey, IntKey: -2},
 		{FieldName: "b", Subscript: SubscriptUintKey, UintKey: 9},
 		{FieldName: "c", Subscript: SubscriptBoolKey, BoolKey: false},
 		{FieldName: "d", Subscript: SubscriptIndex, Index: 1},
 		{FieldName: "e", Subscript: SubscriptStringKey, StringKey: "x"},
-	}) != `a[-2].b[9].c[false].d[1].e["x"]` {
-		t.Fatal("FormatFieldPath mismatch")
+	})
+	if gotPath != `a[-2].b[9].c[false].d[1].e["x"]` {
+		t.Fatalf("FormatFieldPath mismatch: %q", gotPath)
 	}
 
-	// RuntimeError propagation.
 	stRE := NewState(DefaultFailFastConfig())
 	stRE.SetRuntimeError("invalid utf8")
 	var re *RuntimeError
@@ -227,26 +336,17 @@ func TestStateOverflowErrorsAndOptions(t *testing.T) {
 	}
 }
 
-func TestFieldMaskAndContextsZeroAlloc(t *testing.T) {
+func TestFieldMaskAndContexts(t *testing.T) {
 	st := NewState(BuildConfig(
 		WithFieldMask("user.email", "tags"),
 		WithSkippedFields("user.internal"),
 	))
-	if st.ShouldSkipField("user") {
-		t.Fatal("user is ancestor of user.email and must not be skipped")
-	}
-	if !st.ShouldSkipField("other") {
-		t.Fatal("other is not in FieldMask and must be skipped")
+	if st.ShouldSkipField("user") || !st.ShouldSkipField("other") {
+		t.Fatal("root FieldMask skip mismatch")
 	}
 	st.PushField(FieldPathElement{FieldNumber: 1, FieldName: "user"})
-	if st.ShouldSkipField("email") {
-		t.Fatal("user.email must not be skipped")
-	}
-	if !st.ShouldSkipField("name") {
-		t.Fatal("user.name must be skipped")
-	}
-	if !st.ShouldSkipField("internal") {
-		t.Fatal("user.internal must be skipped")
+	if st.ShouldSkipField("email") || !st.ShouldSkipField("name") || !st.ShouldSkipField("internal") {
+		t.Fatal("nested FieldMask/SkippedFields mismatch")
 	}
 
 	known := []string{"create", "patch"}
@@ -257,17 +357,16 @@ func TestFieldMaskAndContextsZeroAlloc(t *testing.T) {
 	if ResolveContextMask(nil, []string{"patch"}, known) != 1<<1 || ResolveContextMask(nil, nil, known) != 0 {
 		t.Fatal("ResolveContextMask default fallback mismatch")
 	}
+}
 
+func TestScopedSkipsZeroAlloc(t *testing.T) {
 	staticSkips := []string{"internal_note", "meta.secret"}
 	allocs := testing.AllocsPerRun(200, func() {
 		s2 := NewState(DefaultFailFastConfig())
 		s2.PushField(FieldPathElement{FieldNumber: 7, FieldName: "shipping"})
 		s2.PushSkips(staticSkips)
-		if !s2.ShouldSkipField("internal_note") {
-			t.Fatal("expected relative internal_note skip")
-		}
-		if s2.ShouldSkipField("city") {
-			t.Fatal("city must not be skipped")
+		if !s2.ShouldSkipField("internal_note") || s2.ShouldSkipField("city") {
+			t.Fatal("relative skip mismatch")
 		}
 		s2.PushField(FieldPathElement{FieldNumber: 4, FieldName: "meta"})
 		if !s2.ShouldSkipField("secret") {
@@ -279,5 +378,19 @@ func TestFieldMaskAndContextsZeroAlloc(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs/op with PushSkips/PopSkips, got %v", allocs)
+	}
+}
+
+type boolCase struct {
+	input string
+	want  bool
+}
+
+func assertBoolCases(t *testing.T, name string, fn func(string) bool, cases []boolCase) {
+	t.Helper()
+	for _, tc := range cases {
+		if got := fn(tc.input); got != tc.want {
+			t.Fatalf("%s(%q) = %v, want %v", name, tc.input, got, tc.want)
+		}
 	}
 }

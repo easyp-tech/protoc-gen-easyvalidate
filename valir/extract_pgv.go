@@ -6,321 +6,383 @@ func extractPGVFieldRules(pr *pgv.FieldRules) *FieldRules {
 	if pr == nil {
 		return nil
 	}
-	r := &FieldRules{
+	rules := &FieldRules{
 		Dialect:   DialectPGV,
 		PGVCompat: true,
 	}
 	if pm := pr.GetMessage(); pm != nil {
 		if pm.GetSkip() {
-			r.PGVMessageSkip = true
-			r.Ignore = IgnoreAlways
+			rules.PGVMessageSkip = true
+			rules.Ignore = IgnoreAlways
 		}
 		if pm.GetRequired() {
-			r.PGVMessageReq = true
-			r.Required = true
+			rules.PGVMessageReq = true
+			rules.Required = true
 		}
 	}
+	applyPGVTypeRules(rules, pr.GetType())
 
-	switch t := pr.GetType().(type) {
+	return rules
+}
+
+func applyPGVTypeRules(rules *FieldRules, ruleType any) {
+	if applyPGVNumericTypeRules(rules, ruleType) {
+		return
+	}
+	applyPGVOtherTypeRules(rules, ruleType)
+}
+
+func applyPGVNumericTypeRules(rules *FieldRules, ruleType any) bool {
+	switch typed := ruleType.(type) {
 	case *pgv.FieldRules_Float:
-		if t.Float != nil {
-			if t.Float.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Float = &NumericRules[float32]{
-				RulePrefix: "float",
-				Const:      t.Float.Const,
-				Lt:         t.Float.Lt,
-				Lte:        t.Float.Lte,
-				Gt:         t.Float.Gt,
-				Gte:        t.Float.Gte,
-				In:         append([]float32(nil), t.Float.GetIn()...),
-				NotIn:      append([]float32(nil), t.Float.GetNotIn()...),
-			}
-		}
+		rules.Float = extractPGVNumeric(rules, rulePrefixFloat, typed.Float)
 	case *pgv.FieldRules_Double:
-		if t.Double != nil {
-			if t.Double.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Double = &NumericRules[float64]{
-				RulePrefix: "double",
-				Const:      t.Double.Const,
-				Lt:         t.Double.Lt,
-				Lte:        t.Double.Lte,
-				Gt:         t.Double.Gt,
-				Gte:        t.Double.Gte,
-				In:         append([]float64(nil), t.Double.GetIn()...),
-				NotIn:      append([]float64(nil), t.Double.GetNotIn()...),
-			}
-		}
+		rules.Double = extractPGVNumeric(rules, rulePrefixDouble, typed.Double)
 	case *pgv.FieldRules_Int32:
-		if t.Int32 != nil {
-			if t.Int32.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Int32 = &NumericRules[int32]{RulePrefix: "int32", Const: t.Int32.Const, Lt: t.Int32.Lt, Lte: t.Int32.Lte, Gt: t.Int32.Gt, Gte: t.Int32.Gte, In: append([]int32(nil), t.Int32.GetIn()...), NotIn: append([]int32(nil), t.Int32.GetNotIn()...)}
-		}
+		rules.Int32 = extractPGVNumeric(rules, "int32", typed.Int32)
 	case *pgv.FieldRules_Int64:
-		if t.Int64 != nil {
-			if t.Int64.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Int64 = &NumericRules[int64]{RulePrefix: "int64", Const: t.Int64.Const, Lt: t.Int64.Lt, Lte: t.Int64.Lte, Gt: t.Int64.Gt, Gte: t.Int64.Gte, In: append([]int64(nil), t.Int64.GetIn()...), NotIn: append([]int64(nil), t.Int64.GetNotIn()...)}
-		}
+		rules.Int64 = extractPGVNumeric(rules, "int64", typed.Int64)
 	case *pgv.FieldRules_Uint32:
-		if t.Uint32 != nil {
-			if t.Uint32.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.UInt32 = &NumericRules[uint32]{RulePrefix: "uint32", Const: t.Uint32.Const, Lt: t.Uint32.Lt, Lte: t.Uint32.Lte, Gt: t.Uint32.Gt, Gte: t.Uint32.Gte, In: append([]uint32(nil), t.Uint32.GetIn()...), NotIn: append([]uint32(nil), t.Uint32.GetNotIn()...)}
-		}
+		rules.UInt32 = extractPGVNumeric(rules, "uint32", typed.Uint32)
 	case *pgv.FieldRules_Uint64:
-		if t.Uint64 != nil {
-			if t.Uint64.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.UInt64 = &NumericRules[uint64]{RulePrefix: "uint64", Const: t.Uint64.Const, Lt: t.Uint64.Lt, Lte: t.Uint64.Lte, Gt: t.Uint64.Gt, Gte: t.Uint64.Gte, In: append([]uint64(nil), t.Uint64.GetIn()...), NotIn: append([]uint64(nil), t.Uint64.GetNotIn()...)}
-		}
+		rules.UInt64 = extractPGVNumeric(rules, "uint64", typed.Uint64)
 	case *pgv.FieldRules_Sint32:
-		if t.Sint32 != nil {
-			if t.Sint32.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Int32 = &NumericRules[int32]{RulePrefix: "sint32", Const: t.Sint32.Const, Lt: t.Sint32.Lt, Lte: t.Sint32.Lte, Gt: t.Sint32.Gt, Gte: t.Sint32.Gte, In: append([]int32(nil), t.Sint32.GetIn()...), NotIn: append([]int32(nil), t.Sint32.GetNotIn()...)}
-		}
+		rules.Int32 = extractPGVNumeric(rules, "sint32", typed.Sint32)
 	case *pgv.FieldRules_Sint64:
-		if t.Sint64 != nil {
-			if t.Sint64.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Int64 = &NumericRules[int64]{RulePrefix: "sint64", Const: t.Sint64.Const, Lt: t.Sint64.Lt, Lte: t.Sint64.Lte, Gt: t.Sint64.Gt, Gte: t.Sint64.Gte, In: append([]int64(nil), t.Sint64.GetIn()...), NotIn: append([]int64(nil), t.Sint64.GetNotIn()...)}
-		}
+		rules.Int64 = extractPGVNumeric(rules, "sint64", typed.Sint64)
 	case *pgv.FieldRules_Fixed32:
-		if t.Fixed32 != nil {
-			if t.Fixed32.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.UInt32 = &NumericRules[uint32]{RulePrefix: "fixed32", Const: t.Fixed32.Const, Lt: t.Fixed32.Lt, Lte: t.Fixed32.Lte, Gt: t.Fixed32.Gt, Gte: t.Fixed32.Gte, In: append([]uint32(nil), t.Fixed32.GetIn()...), NotIn: append([]uint32(nil), t.Fixed32.GetNotIn()...)}
-		}
+		rules.UInt32 = extractPGVNumeric(rules, "fixed32", typed.Fixed32)
 	case *pgv.FieldRules_Fixed64:
-		if t.Fixed64 != nil {
-			if t.Fixed64.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.UInt64 = &NumericRules[uint64]{RulePrefix: "fixed64", Const: t.Fixed64.Const, Lt: t.Fixed64.Lt, Lte: t.Fixed64.Lte, Gt: t.Fixed64.Gt, Gte: t.Fixed64.Gte, In: append([]uint64(nil), t.Fixed64.GetIn()...), NotIn: append([]uint64(nil), t.Fixed64.GetNotIn()...)}
-		}
+		rules.UInt64 = extractPGVNumeric(rules, "fixed64", typed.Fixed64)
 	case *pgv.FieldRules_Sfixed32:
-		if t.Sfixed32 != nil {
-			if t.Sfixed32.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Int32 = &NumericRules[int32]{RulePrefix: "sfixed32", Const: t.Sfixed32.Const, Lt: t.Sfixed32.Lt, Lte: t.Sfixed32.Lte, Gt: t.Sfixed32.Gt, Gte: t.Sfixed32.Gte, In: append([]int32(nil), t.Sfixed32.GetIn()...), NotIn: append([]int32(nil), t.Sfixed32.GetNotIn()...)}
-		}
+		rules.Int32 = extractPGVNumeric(rules, "sfixed32", typed.Sfixed32)
 	case *pgv.FieldRules_Sfixed64:
-		if t.Sfixed64 != nil {
-			if t.Sfixed64.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Int64 = &NumericRules[int64]{RulePrefix: "sfixed64", Const: t.Sfixed64.Const, Lt: t.Sfixed64.Lt, Lte: t.Sfixed64.Lte, Gt: t.Sfixed64.Gt, Gte: t.Sfixed64.Gte, In: append([]int64(nil), t.Sfixed64.GetIn()...), NotIn: append([]int64(nil), t.Sfixed64.GetNotIn()...)}
-		}
+		rules.Int64 = extractPGVNumeric(rules, "sfixed64", typed.Sfixed64)
+	default:
+		return false
+	}
+
+	return true
+}
+
+func applyPGVOtherTypeRules(rules *FieldRules, ruleType any) {
+	switch typed := ruleType.(type) {
 	case *pgv.FieldRules_Bool:
-		if t.Bool != nil {
-			r.Bool = &BoolRules{Const: t.Bool.Const}
+		if typed.Bool != nil {
+			rules.Bool = &BoolRules{Const: typed.Bool.Const}
 		}
 	case *pgv.FieldRules_String_:
-		if v := t.String_; v != nil {
-			if v.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			s := &StringRules{
-				Const:       v.Const,
-				Len:         v.Len,
-				MinLen:      v.MinLen,
-				MaxLen:      v.MaxLen,
-				LenBytes:    v.LenBytes,
-				MinBytes:    v.MinBytes,
-				MaxBytes:    v.MaxBytes,
-				Pattern:     v.Pattern,
-				Prefix:      v.Prefix,
-				Suffix:      v.Suffix,
-				Contains:    v.Contains,
-				NotContains: v.NotContains,
-				In:          append([]string(nil), v.GetIn()...),
-				NotIn:       append([]string(nil), v.GetNotIn()...),
-				Strict:      v.Strict,
-			}
-			switch wk := v.GetWellKnown().(type) {
-			case *pgv.StringRules_Email:
-				s.Email = wk.Email
-			case *pgv.StringRules_Hostname:
-				s.Hostname = wk.Hostname
-			case *pgv.StringRules_Ip:
-				s.IP = wk.Ip
-			case *pgv.StringRules_Ipv4:
-				s.IPv4 = wk.Ipv4
-			case *pgv.StringRules_Ipv6:
-				s.IPv6 = wk.Ipv6
-			case *pgv.StringRules_Uri:
-				s.URI = wk.Uri
-			case *pgv.StringRules_UriRef:
-				s.URIRef = wk.UriRef
-			case *pgv.StringRules_Address:
-				s.Address = wk.Address
-			case *pgv.StringRules_Uuid:
-				s.UUID = wk.Uuid
-			case *pgv.StringRules_WellKnownRegex:
-				switch wk.WellKnownRegex {
-				case pgv.KnownRegex_HTTP_HEADER_NAME:
-					s.WellKnownRegex = KnownRegexHTTPHeaderName
-				case pgv.KnownRegex_HTTP_HEADER_VALUE:
-					s.WellKnownRegex = KnownRegexHTTPHeaderValue
-				}
-			}
-			r.String = s
-		}
+		rules.String = extractPGVString(rules, typed.String_)
 	case *pgv.FieldRules_Bytes:
-		if v := t.Bytes; v != nil {
-			if v.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			b := &BytesRules{
-				Len:     v.Len,
-				MinLen:  v.MinLen,
-				MaxLen:  v.MaxLen,
-				Pattern: v.Pattern,
-				In:      cloneByteSlices(v.GetIn()),
-				NotIn:   cloneByteSlices(v.GetNotIn()),
-			}
-			if v.Const != nil {
-				b.HasConst = true
-				b.Const = append([]byte(nil), v.Const...)
-			}
-			if v.Prefix != nil {
-				b.HasPrefix = true
-				b.Prefix = append([]byte(nil), v.Prefix...)
-			}
-			if v.Suffix != nil {
-				b.HasSuffix = true
-				b.Suffix = append([]byte(nil), v.Suffix...)
-			}
-			if v.Contains != nil {
-				b.HasContains = true
-				b.Contains = append([]byte(nil), v.Contains...)
-			}
-			switch wk := v.GetWellKnown().(type) {
-			case *pgv.BytesRules_Ip:
-				b.IP = wk.Ip
-			case *pgv.BytesRules_Ipv4:
-				b.IPv4 = wk.Ipv4
-			case *pgv.BytesRules_Ipv6:
-				b.IPv6 = wk.Ipv6
-			}
-			r.Bytes = b
-		}
+		rules.Bytes = extractPGVBytes(rules, typed.Bytes)
 	case *pgv.FieldRules_Enum:
-		if v := t.Enum; v != nil {
-			r.Enum = &EnumRules{
-				Const:       v.Const,
-				DefinedOnly: v.GetDefinedOnly(),
-				In:          append([]int32(nil), v.GetIn()...),
-				NotIn:       append([]int32(nil), v.GetNotIn()...),
+		if typed.Enum != nil {
+			rules.Enum = &EnumRules{
+				Const:       typed.Enum.Const,
+				DefinedOnly: typed.Enum.GetDefinedOnly(),
+				In:          append([]int32(nil), typed.Enum.GetIn()...),
+				NotIn:       append([]int32(nil), typed.Enum.GetNotIn()...),
 			}
 		}
 	case *pgv.FieldRules_Repeated:
-		if v := t.Repeated; v != nil {
-			if v.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Repeated = &RepeatedRules{
-				MinItems: v.MinItems,
-				MaxItems: v.MaxItems,
-				Unique:   v.GetUnique(),
-				Items:    extractPGVFieldRules(v.GetItems()),
-			}
-		}
+		rules.Repeated = extractPGVRepeated(rules, typed.Repeated)
 	case *pgv.FieldRules_Map:
-		if v := t.Map; v != nil {
-			if v.GetIgnoreEmpty() {
-				r.Ignore = IgnoreIfZeroValue
-			}
-			r.Map = &MapRules{
-				MinPairs: v.MinPairs,
-				MaxPairs: v.MaxPairs,
-				NoSparse: v.GetNoSparse(),
-				Keys:     extractPGVFieldRules(v.GetKeys()),
-				Values:   extractPGVFieldRules(v.GetValues()),
-			}
-		}
+		rules.Map = extractPGVMap(rules, typed.Map)
 	case *pgv.FieldRules_Any:
-		if v := t.Any; v != nil {
-			if v.GetRequired() {
-				r.Required = true
-			}
-			r.Any = &AnyRules{
-				In:    append([]string(nil), v.GetIn()...),
-				NotIn: append([]string(nil), v.GetNotIn()...),
-			}
-		}
+		rules.Any = extractPGVAny(rules, typed.Any)
 	case *pgv.FieldRules_Duration:
-		if v := t.Duration; v != nil {
-			if v.GetRequired() {
-				r.Required = true
-			}
-			d := &DurationRules{}
-			if v.GetConst() != nil {
-				d.Const = ptrDuration(v.GetConst().AsDuration())
-			}
-			if v.GetLt() != nil {
-				d.Lt = ptrDuration(v.GetLt().AsDuration())
-			}
-			if v.GetLte() != nil {
-				d.Lte = ptrDuration(v.GetLte().AsDuration())
-			}
-			if v.GetGt() != nil {
-				d.Gt = ptrDuration(v.GetGt().AsDuration())
-			}
-			if v.GetGte() != nil {
-				d.Gte = ptrDuration(v.GetGte().AsDuration())
-			}
-			for _, item := range v.GetIn() {
-				d.In = append(d.In, item.AsDuration())
-			}
-			for _, item := range v.GetNotIn() {
-				d.NotIn = append(d.NotIn, item.AsDuration())
-			}
-			r.Duration = d
-		}
+		rules.Duration = extractPGVDuration(rules, typed.Duration)
 	case *pgv.FieldRules_Timestamp:
-		if v := t.Timestamp; v != nil {
-			if v.GetRequired() {
-				r.Required = true
-			}
-			ts := &TimestampRules{
-				LtNow: v.GetLtNow(),
-				GtNow: v.GetGtNow(),
-			}
-			if v.GetConst() != nil {
-				ts.Const = ptrTime(v.GetConst().AsTime())
-			}
-			if v.GetLt() != nil {
-				ts.Lt = ptrTime(v.GetLt().AsTime())
-			}
-			if v.GetLte() != nil {
-				ts.Lte = ptrTime(v.GetLte().AsTime())
-			}
-			if v.GetGt() != nil {
-				ts.Gt = ptrTime(v.GetGt().AsTime())
-			}
-			if v.GetGte() != nil {
-				ts.Gte = ptrTime(v.GetGte().AsTime())
-			}
-			if v.GetWithin() != nil {
-				ts.Within = ptrDuration(v.GetWithin().AsDuration())
-			}
-			r.Timestamp = ts
-		}
+		rules.Timestamp = extractPGVTimestamp(rules, typed.Timestamp)
+	}
+}
+
+type pgvNumericConstraint[T NumericType] interface {
+	*pgv.FloatRules | *pgv.DoubleRules |
+		*pgv.Int32Rules | *pgv.Int64Rules |
+		*pgv.UInt32Rules | *pgv.UInt64Rules |
+		*pgv.SInt32Rules | *pgv.SInt64Rules |
+		*pgv.Fixed32Rules | *pgv.Fixed64Rules |
+		*pgv.SFixed32Rules | *pgv.SFixed64Rules
+	GetIgnoreEmpty() bool
+	GetIn() []T
+	GetNotIn() []T
+}
+
+func extractPGVNumeric[T NumericType, P pgvNumericConstraint[T]](rules *FieldRules, prefix string, raw P) *NumericRules[T] {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetIgnoreEmpty() {
+		rules.Ignore = IgnoreIfZeroValue
+	}
+	num := &NumericRules[T]{
+		RulePrefix: prefix,
+		In:         append([]T(nil), raw.GetIn()...),
+		NotIn:      append([]T(nil), raw.GetNotIn()...),
+	}
+	setPGVNumericBounds(num, raw)
+
+	return num
+}
+
+func setPGVNumericBounds[T NumericType](dst *NumericRules[T], raw any) {
+	switch src := raw.(type) {
+	case *pgv.FloatRules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.DoubleRules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.Int32Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.Int64Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.UInt32Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.UInt64Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.SInt32Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.SInt64Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.Fixed32Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.Fixed64Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.SFixed32Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	case *pgv.SFixed64Rules:
+		copyNumericBounds(dst, src.Const, src.Lt, src.Lte, src.Gt, src.Gte)
+	}
+}
+
+func copyNumericBounds[T NumericType, S NumericType](dst *NumericRules[T], eq, lt, lte, gt, gte *S) {
+	dst.Const = castNumericPtr[T](eq)
+	dst.Lt = castNumericPtr[T](lt)
+	dst.Lte = castNumericPtr[T](lte)
+	dst.Gt = castNumericPtr[T](gt)
+	dst.Gte = castNumericPtr[T](gte)
+}
+
+func castNumericPtr[T NumericType, S NumericType](src *S) *T {
+	if src == nil {
+		return nil
 	}
 
-	return r
+	return new(T(*src))
+}
+
+func extractPGVString(rules *FieldRules, raw *pgv.StringRules) *StringRules {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetIgnoreEmpty() {
+		rules.Ignore = IgnoreIfZeroValue
+	}
+	str := &StringRules{
+		Const:       raw.Const,
+		Len:         raw.Len,
+		MinLen:      raw.MinLen,
+		MaxLen:      raw.MaxLen,
+		LenBytes:    raw.LenBytes,
+		MinBytes:    raw.MinBytes,
+		MaxBytes:    raw.MaxBytes,
+		Pattern:     raw.Pattern,
+		Prefix:      raw.Prefix,
+		Suffix:      raw.Suffix,
+		Contains:    raw.Contains,
+		NotContains: raw.NotContains,
+		In:          append([]string(nil), raw.GetIn()...),
+		NotIn:       append([]string(nil), raw.GetNotIn()...),
+		Strict:      raw.Strict,
+	}
+	applyPGVStringWellKnown(str, raw.GetWellKnown())
+
+	return str
+}
+
+func applyPGVStringWellKnown(str *StringRules, wellKnown any) {
+	switch wk := wellKnown.(type) {
+	case *pgv.StringRules_Email:
+		str.Email = wk.Email
+	case *pgv.StringRules_Hostname:
+		str.Hostname = wk.Hostname
+	case *pgv.StringRules_Ip:
+		str.IP = wk.Ip
+	case *pgv.StringRules_Ipv4:
+		str.IPv4 = wk.Ipv4
+	case *pgv.StringRules_Ipv6:
+		str.IPv6 = wk.Ipv6
+	case *pgv.StringRules_Uri:
+		str.URI = wk.Uri
+	case *pgv.StringRules_UriRef:
+		str.URIRef = wk.UriRef
+	case *pgv.StringRules_Address:
+		str.Address = wk.Address
+	case *pgv.StringRules_Uuid:
+		str.UUID = wk.Uuid
+	case *pgv.StringRules_WellKnownRegex:
+		switch wk.WellKnownRegex {
+		case pgv.KnownRegex_UNKNOWN:
+		case pgv.KnownRegex_HTTP_HEADER_NAME:
+			str.WellKnownRegex = KnownRegexHTTPHeaderName
+		case pgv.KnownRegex_HTTP_HEADER_VALUE:
+			str.WellKnownRegex = KnownRegexHTTPHeaderValue
+		}
+	}
+}
+
+func extractPGVBytes(rules *FieldRules, raw *pgv.BytesRules) *BytesRules {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetIgnoreEmpty() {
+		rules.Ignore = IgnoreIfZeroValue
+	}
+	out := &BytesRules{
+		Len:     raw.Len,
+		MinLen:  raw.MinLen,
+		MaxLen:  raw.MaxLen,
+		Pattern: raw.Pattern,
+		In:      cloneByteSlices(raw.GetIn()),
+		NotIn:   cloneByteSlices(raw.GetNotIn()),
+	}
+	if raw.Const != nil {
+		out.HasConst = true
+		out.Const = append([]byte(nil), raw.GetConst()...)
+	}
+	if raw.Prefix != nil {
+		out.HasPrefix = true
+		out.Prefix = append([]byte(nil), raw.GetPrefix()...)
+	}
+	if raw.Suffix != nil {
+		out.HasSuffix = true
+		out.Suffix = append([]byte(nil), raw.GetSuffix()...)
+	}
+	if raw.Contains != nil {
+		out.HasContains = true
+		out.Contains = append([]byte(nil), raw.GetContains()...)
+	}
+	switch wk := raw.GetWellKnown().(type) {
+	case *pgv.BytesRules_Ip:
+		out.IP = wk.Ip
+	case *pgv.BytesRules_Ipv4:
+		out.IPv4 = wk.Ipv4
+	case *pgv.BytesRules_Ipv6:
+		out.IPv6 = wk.Ipv6
+	}
+
+	return out
+}
+
+func extractPGVRepeated(rules *FieldRules, raw *pgv.RepeatedRules) *RepeatedRules {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetIgnoreEmpty() {
+		rules.Ignore = IgnoreIfZeroValue
+	}
+
+	return &RepeatedRules{
+		MinItems: raw.MinItems,
+		MaxItems: raw.MaxItems,
+		Unique:   raw.GetUnique(),
+		Items:    extractPGVFieldRules(raw.GetItems()),
+	}
+}
+
+func extractPGVMap(rules *FieldRules, raw *pgv.MapRules) *MapRules {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetIgnoreEmpty() {
+		rules.Ignore = IgnoreIfZeroValue
+	}
+
+	return &MapRules{
+		MinPairs: raw.MinPairs,
+		MaxPairs: raw.MaxPairs,
+		NoSparse: raw.GetNoSparse(),
+		Keys:     extractPGVFieldRules(raw.GetKeys()),
+		Values:   extractPGVFieldRules(raw.GetValues()),
+	}
+}
+
+func extractPGVAny(rules *FieldRules, raw *pgv.AnyRules) *AnyRules {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetRequired() {
+		rules.Required = true
+	}
+
+	return &AnyRules{
+		In:    append([]string(nil), raw.GetIn()...),
+		NotIn: append([]string(nil), raw.GetNotIn()...),
+	}
+}
+
+func extractPGVDuration(rules *FieldRules, raw *pgv.DurationRules) *DurationRules {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetRequired() {
+		rules.Required = true
+	}
+	dur := &DurationRules{}
+	if raw.GetConst() != nil {
+		dur.Const = new(raw.GetConst().AsDuration())
+	}
+	if raw.GetLt() != nil {
+		dur.Lt = new(raw.GetLt().AsDuration())
+	}
+	if raw.GetLte() != nil {
+		dur.Lte = new(raw.GetLte().AsDuration())
+	}
+	if raw.GetGt() != nil {
+		dur.Gt = new(raw.GetGt().AsDuration())
+	}
+	if raw.GetGte() != nil {
+		dur.Gte = new(raw.GetGte().AsDuration())
+	}
+	for _, item := range raw.GetIn() {
+		dur.In = append(dur.In, item.AsDuration())
+	}
+	for _, item := range raw.GetNotIn() {
+		dur.NotIn = append(dur.NotIn, item.AsDuration())
+	}
+
+	return dur
+}
+
+func extractPGVTimestamp(rules *FieldRules, raw *pgv.TimestampRules) *TimestampRules {
+	if raw == nil {
+		return nil
+	}
+	if raw.GetRequired() {
+		rules.Required = true
+	}
+	ts := &TimestampRules{
+		LtNow: raw.GetLtNow(),
+		GtNow: raw.GetGtNow(),
+	}
+	if raw.GetConst() != nil {
+		ts.Const = new(raw.GetConst().AsTime())
+	}
+	if raw.GetLt() != nil {
+		ts.Lt = new(raw.GetLt().AsTime())
+	}
+	if raw.GetLte() != nil {
+		ts.Lte = new(raw.GetLte().AsTime())
+	}
+	if raw.GetGt() != nil {
+		ts.Gt = new(raw.GetGt().AsTime())
+	}
+	if raw.GetGte() != nil {
+		ts.Gte = new(raw.GetGte().AsTime())
+	}
+	if raw.GetWithin() != nil {
+		ts.Within = new(raw.GetWithin().AsDuration())
+	}
+
+	return ts
 }

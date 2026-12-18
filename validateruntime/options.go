@@ -39,6 +39,7 @@ func BuildConfig(opts ...Option) Config {
 			opt(&cfg)
 		}
 	}
+
 	return cfg
 }
 

@@ -2,6 +2,8 @@ package compat_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -17,9 +19,9 @@ import (
 )
 
 type oracleServer interface {
-	Submit(context.Context, *oraclev1.OraclePayload) (*oraclev1.OraclePing, error)
-	Ping(context.Context, *oraclev1.OraclePing) (*oraclev1.OraclePing, error)
-	StreamSubmit(grpc.ServerStream) error
+	Submit(ctx context.Context, req *oraclev1.OraclePayload) (*oraclev1.OraclePing, error)
+	Ping(ctx context.Context, req *oraclev1.OraclePing) (*oraclev1.OraclePing, error)
+	StreamSubmit(stream grpc.ServerStream) error
 }
 
 type testOracleServer struct {
@@ -30,21 +32,38 @@ type testOracleServer struct {
 
 func (s *testOracleServer) Submit(_ context.Context, _ *oraclev1.OraclePayload) (*oraclev1.OraclePing, error) {
 	s.submitCalls++
+
 	return &oraclev1.OraclePing{Msg: "ok"}, nil
 }
 
 func (s *testOracleServer) Ping(_ context.Context, in *oraclev1.OraclePing) (*oraclev1.OraclePing, error) {
 	s.pingCalls++
+
 	return in, nil
 }
 
 func (s *testOracleServer) StreamSubmit(stream grpc.ServerStream) error {
 	var req oraclev1.OraclePayload
 	if err := stream.RecvMsg(&req); err != nil {
-		return err
+		return fmt.Errorf("recv stream message: %w", err)
 	}
 	s.streamCalls++
-	return stream.SendMsg(&oraclev1.OraclePing{Msg: "stream-ok"})
+	if err := stream.SendMsg(&oraclev1.OraclePing{Msg: "stream-ok"}); err != nil {
+		return fmt.Errorf("send stream response: %w", err)
+	}
+
+	return nil
+}
+
+var errUnexpectedGRPCType = errors.New("unexpected grpc handler type")
+
+func asOracleServer(srv any) (oracleServer, error) {
+	typed, ok := srv.(oracleServer)
+	if !ok {
+		return nil, errUnexpectedGRPCType
+	}
+
+	return typed, nil
 }
 
 var oracleServiceDesc = grpc.ServiceDesc{
@@ -58,12 +77,22 @@ var oracleServiceDesc = grpc.ServiceDesc{
 				if err := dec(in); err != nil {
 					return nil, err
 				}
+				svc, err := asOracleServer(srv)
+				if err != nil {
+					return nil, err
+				}
 				if interceptor == nil {
-					return srv.(oracleServer).Submit(ctx, in)
+					return svc.Submit(ctx, in)
 				}
 				info := &grpc.UnaryServerInfo{Server: srv, FullMethod: "/oracle.v1.OracleService/Submit"}
+
 				return interceptor(ctx, in, info, func(ctx context.Context, req any) (any, error) {
-					return srv.(oracleServer).Submit(ctx, req.(*oraclev1.OraclePayload))
+					payload, ok := req.(*oraclev1.OraclePayload)
+					if !ok {
+						return nil, errUnexpectedGRPCType
+					}
+
+					return svc.Submit(ctx, payload)
 				})
 			},
 		},
@@ -74,12 +103,22 @@ var oracleServiceDesc = grpc.ServiceDesc{
 				if err := dec(in); err != nil {
 					return nil, err
 				}
+				svc, err := asOracleServer(srv)
+				if err != nil {
+					return nil, err
+				}
 				if interceptor == nil {
-					return srv.(oracleServer).Ping(ctx, in)
+					return svc.Ping(ctx, in)
 				}
 				info := &grpc.UnaryServerInfo{Server: srv, FullMethod: "/oracle.v1.OracleService/Ping"}
+
 				return interceptor(ctx, in, info, func(ctx context.Context, req any) (any, error) {
-					return srv.(oracleServer).Ping(ctx, req.(*oraclev1.OraclePing))
+					ping, ok := req.(*oraclev1.OraclePing)
+					if !ok {
+						return nil, errUnexpectedGRPCType
+					}
+
+					return svc.Ping(ctx, ping)
 				})
 			},
 		},
@@ -89,7 +128,12 @@ var oracleServiceDesc = grpc.ServiceDesc{
 			StreamName:    "StreamSubmit",
 			ClientStreams: true,
 			Handler: func(srv any, stream grpc.ServerStream) error {
-				return srv.(oracleServer).StreamSubmit(stream)
+				svc, err := asOracleServer(srv)
+				if err != nil {
+					return err
+				}
+
+				return svc.StreamSubmit(stream)
 			},
 		},
 	},
@@ -121,6 +165,7 @@ func startBufconnServer(t *testing.T, opts ...validator.Option) (*grpc.ClientCon
 		t.Fatalf("grpc.NewClient: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+
 	return conn, srv
 }
 
@@ -137,6 +182,7 @@ func validOraclePayload() *oraclev1.OraclePayload {
 }
 
 func TestGRPCMiddlewareValidatorFailFastAndStream(t *testing.T) {
+	t.Parallel()
 	conn, srv := startBufconnServer(t, validator.WithFailFast())
 	ctx := context.Background()
 
@@ -202,6 +248,7 @@ func TestGRPCMiddlewareValidatorFailFastAndStream(t *testing.T) {
 }
 
 func TestGRPCMiddlewareValidatorCollectAll(t *testing.T) {
+	t.Parallel()
 	conn, _ := startBufconnServer(t)
 	ctx := context.Background()
 

@@ -16,6 +16,7 @@ import (
 )
 
 func TestCompatMatrixCompilerRequestsAndOptions(t *testing.T) {
+	t.Parallel()
 	fds := compileProtosToFDS(t,
 		"allrules/v1/allrules.proto",
 		"opaque/v1/opaque.proto",
@@ -108,10 +109,11 @@ func TestCompatMatrixCompilerRequestsAndOptions(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			req := &pluginpb.CodeGeneratorRequest{
 				FileToGenerate:  tc.targets,
-				ProtoFile:       fds.File,
-				Parameter:       proto.String(tc.param),
+				ProtoFile:       fds.GetFile(),
+				Parameter:       new(tc.param),
 				CompilerVersion: tc.compilerV,
 			}
 			resp := pipeline.Run(req)
@@ -119,15 +121,16 @@ func TestCompatMatrixCompilerRequestsAndOptions(t *testing.T) {
 				if resp.GetError() == "" {
 					t.Fatalf("expected error response, got success")
 				}
+
 				return
 			}
 			if resp.GetError() != "" {
 				t.Fatalf("unexpected error: %s", resp.GetError())
 			}
-			if len(resp.File) != 1 {
-				t.Fatalf("expected 1 generated file, got %d", len(resp.File))
+			if len(resp.GetFile()) != 1 {
+				t.Fatalf("expected 1 generated file, got %d", len(resp.GetFile()))
 			}
-			content := resp.File[0].GetContent()
+			content := resp.GetFile()[0].GetContent()
 			for _, sub := range tc.wantSubstr {
 				if !strings.Contains(content, sub) {
 					t.Errorf("generated file missing %q", sub)
@@ -152,6 +155,7 @@ func TestCompatMatrixCompilerRequestsAndOptions(t *testing.T) {
 // older minimal buf/validate/validate.proto (v1.0.0 subset lacking newer v1.3.0
 // fields like ulid, field_mask, protobuf_fqn) decode and generate cleanly.
 func TestCompatOlderBufValidateSchemaVersion(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// Minimal v1.0.0-era buf/validate/validate.proto with only core fields.
@@ -201,14 +205,14 @@ message OldUser {
 	fds := compileProtosFromDir(t, tmp, "oldschema/v1/user.proto")
 	req := &pluginpb.CodeGeneratorRequest{
 		FileToGenerate: []string{"oldschema/v1/user.proto"},
-		ProtoFile:      fds.File,
-		Parameter:      proto.String("paths=source_relative"),
+		ProtoFile:      fds.GetFile(),
+		Parameter:      new("paths=source_relative"),
 	}
 	resp := pipeline.Run(req)
 	if resp.GetError() != "" {
 		t.Fatalf("failed on v1.0.0-subset validate.proto: %s", resp.GetError())
 	}
-	if len(resp.File) != 1 || !strings.Contains(resp.File[0].GetContent(), "validateruntime.IsEmail") {
+	if len(resp.GetFile()) != 1 || !strings.Contains(resp.GetFile()[0].GetContent(), "validateruntime.IsEmail") {
 		t.Fatalf("expected generated email validator for older validate.proto schema")
 	}
 }
@@ -219,6 +223,7 @@ func compileProtosToFDS(t *testing.T, files ...string) *descriptorpb.FileDescrip
 	if err != nil {
 		t.Fatalf("abs root: %v", err)
 	}
+
 	return compileProtosWithIncludes(t, []string{
 		filepath.Join(repoRoot, "internal", "testproto"),
 		filepath.Join(repoRoot, "proto"),
@@ -227,12 +232,13 @@ func compileProtosToFDS(t *testing.T, files ...string) *descriptorpb.FileDescrip
 
 func compileProtosFromDir(t *testing.T, root string, files ...string) *descriptorpb.FileDescriptorSet {
 	t.Helper()
+
 	return compileProtosWithIncludes(t, []string{root}, files...)
 }
 
 func compileProtosWithIncludes(t *testing.T, includes []string, files ...string) *descriptorpb.FileDescriptorSet {
 	t.Helper()
-	var resolvers protoc.MultiResolver
+	resolvers := make(protoc.MultiResolver, 0, len(includes))
 	for _, inc := range includes {
 		resolvers = append(resolvers, protoc.DirResolver(inc))
 	}
@@ -248,5 +254,6 @@ func compileProtosWithIncludes(t *testing.T, includes []string, files ...string)
 	if err != nil {
 		t.Fatalf("CodeGeneratorRequest: %v", err)
 	}
-	return &descriptorpb.FileDescriptorSet{File: req.ProtoFile}
+
+	return &descriptorpb.FileDescriptorSet{File: req.GetProtoFile()}
 }

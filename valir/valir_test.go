@@ -3,6 +3,7 @@ package valir
 import "testing"
 
 func TestDefaultAndResolveCode(t *testing.T) {
+	t.Parallel()
 	if got := DefaultCode("string.min_len"); got != "VAL_STRING_MIN_LEN" {
 		t.Fatalf("DefaultCode(string.min_len) = %q, want VAL_STRING_MIN_LEN", got)
 	}
@@ -23,6 +24,7 @@ func TestDefaultAndResolveCode(t *testing.T) {
 }
 
 func TestDiffBreakingVsRelaxation(t *testing.T) {
+	t.Parallel()
 	u3, u5, u10 := uint64(3), uint64(5), uint64(10)
 	mk := func(minLen, maxLen *uint64, req bool, in []string, code string) *File {
 		return &File{

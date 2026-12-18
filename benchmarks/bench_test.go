@@ -16,6 +16,7 @@ func mustProtovalidate(b *testing.B) protovalidate.Validator {
 	if err != nil {
 		b.Fatalf("protovalidate.New: %v", err)
 	}
+
 	return v
 }
 
@@ -40,6 +41,7 @@ func makeLargeBatch(n int) *benchv1.LargeBatch {
 			Tags:       []string{"fast", "prio", "sale"},
 		}
 	}
+
 	return &benchv1.LargeBatch{
 		BatchId:       "550e8400-e29b-41d4-a716-446655440000",
 		CustomerEmail: "buyer@easyp.tech",
@@ -53,6 +55,7 @@ func makeCustomCELOrder() *benchv1.CustomCELOrder {
 	for i := range scores {
 		scores[i] = int32(i + 1)
 	}
+
 	return &benchv1.CustomCELOrder{
 		CreatedAt:     timestamppb.New(now),
 		DeliverBy:     timestamppb.New(now.Add(2 * time.Hour)),
@@ -67,6 +70,7 @@ func makeNumericBulk(n int) *benchv1.NumericBulk {
 	for i := range n {
 		vals[i] = float64(i) * 0.25
 	}
+
 	return &benchv1.NumericBulk{Values: vals}
 }
 

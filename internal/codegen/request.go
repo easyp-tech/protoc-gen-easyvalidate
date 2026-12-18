@@ -4,7 +4,6 @@ import (
 	"path"
 	"strings"
 
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 	pluginpb "google.golang.org/protobuf/types/pluginpb"
 )
@@ -20,20 +19,20 @@ func PrepareRequestForProtogen(req *pluginpb.CodeGeneratorRequest, opts Options)
 	for _, f := range req.GetFileToGenerate() {
 		targets[f] = true
 	}
-	for _, f := range req.GetProtoFile() {
-		if f.GetOptions().GetGoPackage() != "" {
+	for _, file := range req.GetProtoFile() {
+		if file.GetOptions().GetGoPackage() != "" {
 			continue
 		}
-		if opts.Lang == "go" && targets[f.GetName()] {
+		if opts.Lang == "go" && targets[file.GetName()] {
 			continue
 		}
-		if f.Options == nil {
-			f.Options = &descriptorpb.FileOptions{}
+		if file.GetOptions() == nil {
+			file.Options = &descriptorpb.FileOptions{}
 		}
-		pkg := strings.ReplaceAll(f.GetPackage(), ".", "/")
+		pkg := strings.ReplaceAll(file.GetPackage(), ".", "/")
 		if pkg == "" {
-			pkg = strings.TrimSuffix(path.Base(f.GetName()), ".proto")
+			pkg = strings.TrimSuffix(path.Base(file.GetName()), ".proto")
 		}
-		f.Options.GoPackage = proto.String("protoc-gen-easyvalidate.local/" + opts.Lang + "/" + pkg + ";valgen")
+		file.Options.GoPackage = new("protoc-gen-easyvalidate.local/" + opts.Lang + "/" + pkg + ";valgen")
 	}
 }

@@ -13,6 +13,11 @@ import (
 	"github.com/easyp-tech/protoc-gen-easyvalidate/valir"
 )
 
+const (
+	wellKnownTimestamp = "google.protobuf.Timestamp"
+	wellKnownDuration  = "google.protobuf.Duration"
+)
+
 // Compiler performs build-time CEL type-checking and strict AOT lowering into valir.Expr.
 // It uses cel.dev/cel-go strictly at code generation time; generated code never imports cel-go.
 type Compiler struct {
@@ -28,34 +33,40 @@ func New(files *protoregistry.Files) *Compiler {
 func NewFromDescriptors(fds []protoreflect.FileDescriptor) (*Compiler, error) {
 	reg := new(protoregistry.Files)
 	seen := make(map[string]struct{})
-	var add func(fd protoreflect.FileDescriptor) error
-	add = func(fd protoreflect.FileDescriptor) error {
-		if fd == nil {
-			return nil
-		}
-		if _, ok := seen[fd.Path()]; ok {
-			return nil
-		}
-		seen[fd.Path()] = struct{}{}
-		imps := fd.Imports()
-		for i := 0; i < imps.Len(); i++ {
-			if err := add(imps.Get(i).FileDescriptor); err != nil {
-				return err
-			}
-		}
-		if _, err := reg.FindFileByPath(fd.Path()); err != nil {
-			if err := reg.RegisterFile(fd); err != nil {
-				return fmt.Errorf("register proto file %q: %w", fd.Path(), err)
-			}
-		}
-		return nil
-	}
 	for _, fd := range fds {
-		if err := add(fd); err != nil {
+		err := registerDescriptorTree(reg, seen, fd)
+		if err != nil {
 			return nil, err
 		}
 	}
+
 	return New(reg), nil
+}
+
+func registerDescriptorTree(reg *protoregistry.Files, seen map[string]struct{}, fd protoreflect.FileDescriptor) error {
+	if fd == nil {
+		return nil
+	}
+	if _, ok := seen[fd.Path()]; ok {
+		return nil
+	}
+	seen[fd.Path()] = struct{}{}
+	imps := fd.Imports()
+	for idx := range imps.Len() {
+		err := registerDescriptorTree(reg, seen, imps.Get(idx).FileDescriptor)
+		if err != nil {
+			return err
+		}
+	}
+	_, err := reg.FindFileByPath(fd.Path())
+	if err != nil {
+		regErr := reg.RegisterFile(fd)
+		if regErr != nil {
+			return fmt.Errorf("register proto file %q: %w", fd.Path(), regErr)
+		}
+	}
+
+	return nil
 }
 
 // CompileFile compiles and lowers all message-level, field-level, nested, and predefined
@@ -71,8 +82,8 @@ func (c *Compiler) CompileFile(irFile *valir.File) []valir.Diagnostic {
 	}
 
 	var diags []valir.Diagnostic
-	for _, m := range irFile.Messages {
-		diags = append(diags, c.compileMessageTree(irFile.Path, m, regexMap)...)
+	for _, msgIR := range irFile.Messages {
+		diags = append(diags, c.compileMessageTree(irFile.Path, msgIR, regexMap)...)
 	}
 
 	// Rebuild sorted deduplicated regex assets.
@@ -84,104 +95,92 @@ func (c *Compiler) CompileFile(irFile *valir.File) []valir.Diagnostic {
 		if assets[i].ID != assets[j].ID {
 			return assets[i].ID < assets[j].ID
 		}
+
 		return assets[i].Pattern < assets[j].Pattern
 	})
 	irFile.Assets.Regexes = assets
+
 	return diags
 }
 
-func (c *Compiler) compileMessageTree(filePath string, m *valir.Message, regexMap map[string]string) []valir.Diagnostic {
-	var diags []valir.Diagnostic
-
-	if len(m.CEL) > 0 && m.Descriptor != nil {
-		thisType := cel.ObjectType(string(m.Descriptor.FullName()))
-		for _, r := range m.CEL {
-			if d := c.compileRule(filePath, m.Name, "", thisType, nil, r, regexMap); d != nil {
-				diags = append(diags, *d)
-			}
-		}
+func (c *Compiler) compileMessageTree(filePath string, msgIR *valir.Message, regexMap map[string]string) []valir.Diagnostic {
+	diags := c.compileMessageCEL(filePath, msgIR, regexMap)
+	for _, fld := range msgIR.Fields {
+		diags = append(diags, c.compileFieldRules(filePath, msgIR.Name, fld.Name, fld.Descriptor, fld.Rules, regexMap)...)
 	}
-
-	for _, fld := range m.Fields {
-		if fld.Rules == nil {
-			continue
-		}
-		diags = append(diags, c.compileFieldRules(filePath, m.Name, fld.Name, fld.Descriptor, fld.Rules, regexMap)...)
-	}
-
-	for _, nr := range m.NestedRules {
+	for _, nr := range msgIR.NestedRules {
 		if nr.Rules == nil || len(nr.Steps) == 0 {
 			continue
 		}
 		targetFD := nr.Steps[len(nr.Steps)-1]
-		diags = append(diags, c.compileFieldRules(filePath, m.Name, nr.Path, targetFD, nr.Rules, regexMap)...)
+		diags = append(diags, c.compileFieldRules(filePath, msgIR.Name, nr.Path, targetFD, nr.Rules, regexMap)...)
+	}
+	for _, nestedMsg := range msgIR.Nested {
+		diags = append(diags, c.compileMessageTree(filePath, nestedMsg, regexMap)...)
 	}
 
-	for _, nm := range m.Nested {
-		diags = append(diags, c.compileMessageTree(filePath, nm, regexMap)...)
-	}
 	return diags
+}
+
+func (c *Compiler) compileMessageCEL(filePath string, msgIR *valir.Message, regexMap map[string]string) []valir.Diagnostic {
+	if len(msgIR.CEL) == 0 || msgIR.Descriptor == nil {
+		return nil
+	}
+	thisType := cel.ObjectType(string(msgIR.Descriptor.FullName()))
+
+	return c.compileRuleBatch(filePath, msgIR.Name, "", thisType, msgIR.CEL, nil, regexMap)
 }
 
 func (c *Compiler) compileFieldRules(
 	filePath, msgName, fieldName string,
 	fd protoreflect.FieldDescriptor,
-	r *valir.FieldRules,
+	rules *valir.FieldRules,
 	regexMap map[string]string,
 ) []valir.Diagnostic {
-	if r == nil {
+	if rules == nil || fd == nil {
 		return nil
 	}
-	var diags []valir.Diagnostic
+	thisType := fieldToCELType(fd, false)
+	diags := c.compileRuleBatch(filePath, msgName, fieldName, thisType, rules.CEL, rules.Predefined, regexMap)
 
-	if fd != nil {
-		thisType := fieldToCELType(fd, false)
-		for _, cr := range r.CEL {
-			if d := c.compileRule(filePath, msgName, fieldName, thisType, nil, cr, regexMap); d != nil {
-				diags = append(diags, *d)
-			}
-		}
-		for _, pr := range r.Predefined {
-			ruleType := fieldToCELType(pr.Extension, false)
-			for _, cr := range pr.Rules {
-				if d := c.compileRule(filePath, msgName, fieldName, thisType, &predefinedBinding{
-					ruleType: ruleType,
-					ruleVal:  pr.Value,
-					extDesc:  pr.Extension,
-				}, cr, regexMap); d != nil {
-					diags = append(diags, *d)
-				}
-			}
-		}
-	}
-
-	if r.Repeated != nil && r.Repeated.Items != nil && fd != nil {
+	if rules.Repeated != nil && rules.Repeated.Items != nil {
 		elemType := fieldToCELType(fd, true)
-		for _, cr := range r.Repeated.Items.CEL {
-			if d := c.compileRule(filePath, msgName, fieldName+"[]", elemType, nil, cr, regexMap); d != nil {
-				diags = append(diags, *d)
-			}
-		}
-		for _, pr := range r.Repeated.Items.Predefined {
-			ruleType := fieldToCELType(pr.Extension, false)
-			for _, cr := range pr.Rules {
-				if d := c.compileRule(filePath, msgName, fieldName+"[]", elemType, &predefinedBinding{
-					ruleType: ruleType,
-					ruleVal:  pr.Value,
-					extDesc:  pr.Extension,
-				}, cr, regexMap); d != nil {
-					diags = append(diags, *d)
-				}
-			}
-		}
+		items := rules.Repeated.Items
+		diags = append(diags, c.compileRuleBatch(filePath, msgName, fieldName+"[]", elemType, items.CEL, items.Predefined, regexMap)...)
+	}
+	if rules.Map != nil && fd.IsMap() {
+		diags = append(diags, c.compileFieldRules(filePath, msgName, fieldName+".key", fd.MapKey(), rules.Map.Keys, regexMap)...)
+		diags = append(diags, c.compileFieldRules(filePath, msgName, fieldName+".value", fd.MapValue(), rules.Map.Values, regexMap)...)
 	}
 
-	if r.Map != nil && fd != nil && fd.IsMap() {
-		if r.Map.Keys != nil {
-			diags = append(diags, c.compileFieldRules(filePath, msgName, fieldName+".key", fd.MapKey(), r.Map.Keys, regexMap)...)
+	return diags
+}
+
+func (c *Compiler) compileRuleBatch(
+	filePath, msgName, fieldName string,
+	thisType *cel.Type,
+	celRules []*valir.CELRule,
+	predefined []*valir.PredefinedRuleRef,
+	regexMap map[string]string,
+) []valir.Diagnostic {
+	var diags []valir.Diagnostic
+	for _, cr := range celRules {
+		diag := c.compileRule(filePath, msgName, fieldName, thisType, nil, cr, regexMap)
+		if diag != nil {
+			diags = append(diags, *diag)
 		}
-		if r.Map.Values != nil {
-			diags = append(diags, c.compileFieldRules(filePath, msgName, fieldName+".value", fd.MapValue(), r.Map.Values, regexMap)...)
+	}
+	for _, pr := range predefined {
+		binding := &predefinedBinding{
+			ruleType: fieldToCELType(pr.Extension, false),
+			ruleVal:  pr.Value,
+			extDesc:  pr.Extension,
+		}
+		for _, cr := range pr.Rules {
+			diag := c.compileRule(filePath, msgName, fieldName, thisType, binding, cr, regexMap)
+			if diag != nil {
+				diags = append(diags, *diag)
+			}
 		}
 	}
 
@@ -198,7 +197,7 @@ func (c *Compiler) compileRule(
 	filePath, msgName, fieldName string,
 	thisType *cel.Type,
 	predef *predefinedBinding,
-	r *valir.CELRule,
+	rule *valir.CELRule,
 	regexMap map[string]string,
 ) *valir.Diagnostic {
 	env, err := c.newEnv(thisType, predef)
@@ -208,20 +207,20 @@ func (c *Compiler) compileRule(
 			File:     filePath,
 			Message:  msgName,
 			Field:    fieldName,
-			RuleID:   r.ID,
+			RuleID:   rule.ID,
 			Detail:   fmt.Sprintf("create CEL env: %v", err),
 		}
 	}
 
-	checked, issues := env.Compile(r.Expression)
+	checked, issues := env.Compile(rule.Expression)
 	if issues != nil && issues.Err() != nil {
 		return &valir.Diagnostic{
 			Severity: valir.SeverityError,
 			File:     filePath,
 			Message:  msgName,
 			Field:    fieldName,
-			RuleID:   r.ID,
-			Detail:   fmt.Sprintf("CEL compile error in %q: %v", r.Expression, issues.Err()),
+			RuleID:   rule.ID,
+			Detail:   fmt.Sprintf("CEL compile error in %q: %v", rule.Expression, issues.Err()),
 		}
 	}
 
@@ -232,8 +231,8 @@ func (c *Compiler) compileRule(
 			File:     filePath,
 			Message:  msgName,
 			Field:    fieldName,
-			RuleID:   r.ID,
-			Detail:   fmt.Sprintf("CEL expression %q must evaluate to bool or string, got %s", r.Expression, outType),
+			RuleID:   rule.ID,
+			Detail:   fmt.Sprintf("CEL expression %q must evaluate to bool or string, got %s", rule.Expression, outType),
 		}
 	}
 
@@ -244,11 +243,12 @@ func (c *Compiler) compileRule(
 			File:     filePath,
 			Message:  msgName,
 			Field:    fieldName,
-			RuleID:   r.ID,
-			Detail:   fmt.Sprintf("strict AOT CEL lowering error in %q: %v", r.Expression, err),
+			RuleID:   rule.ID,
+			Detail:   fmt.Sprintf("strict AOT CEL lowering error in %q: %v", rule.Expression, err),
 		}
 	}
-	r.Compiled = lowered
+	rule.Compiled = lowered
+
 	return nil
 }
 
@@ -265,7 +265,12 @@ func (c *Compiler) newEnv(thisType *cel.Type, predef *predefinedBinding) (*cel.E
 		// Also declare `rules` as dyn for predefined rules calling getField(rules, '...').
 		opts = append(opts, cel.Variable("rules", cel.DynType))
 	}
-	return cel.NewEnv(opts...)
+	env, err := cel.NewEnv(opts...)
+	if err != nil {
+		return nil, fmt.Errorf("create cel env: %w", err)
+	}
+
+	return env, nil
 }
 
 func protovalidateFunctions() cel.EnvOption {
@@ -329,6 +334,7 @@ func fieldToCELType(fd protoreflect.FieldDescriptor, unwrapRepeated bool) *cel.T
 	if fd.Cardinality() == protoreflect.Repeated && !unwrapRepeated {
 		return cel.ListType(scalarToCELType(fd))
 	}
+
 	return scalarToCELType(fd)
 }
 
@@ -350,35 +356,38 @@ func scalarToCELType(fd protoreflect.FieldDescriptor) *cel.Type {
 	case protoreflect.BytesKind:
 		return cel.BytesType
 	case protoreflect.MessageKind, protoreflect.GroupKind:
-		fullName := string(fd.Message().FullName())
-		switch fullName {
-		case "google.protobuf.Timestamp":
-			return cel.TimestampType
-		case "google.protobuf.Duration":
-			return cel.DurationType
-		case "google.protobuf.BoolValue":
-			return cel.BoolType
-		case "google.protobuf.Int32Value", "google.protobuf.Int64Value":
-			return cel.IntType
-		case "google.protobuf.UInt32Value", "google.protobuf.UInt64Value":
-			return cel.UintType
-		case "google.protobuf.FloatValue", "google.protobuf.DoubleValue":
-			return cel.DoubleType
-		case "google.protobuf.StringValue":
-			return cel.StringType
-		case "google.protobuf.BytesValue":
-			return cel.BytesType
-		default:
-			return cel.ObjectType(fullName)
-		}
+		return messageToCELType(string(fd.Message().FullName()))
 	default:
 		return cel.DynType
 	}
 }
 
+func messageToCELType(fullName string) *cel.Type {
+	wellKnown := map[string]*cel.Type{
+		wellKnownTimestamp:            cel.TimestampType,
+		wellKnownDuration:             cel.DurationType,
+		"google.protobuf.BoolValue":   cel.BoolType,
+		"google.protobuf.Int32Value":  cel.IntType,
+		"google.protobuf.Int64Value":  cel.IntType,
+		"google.protobuf.UInt32Value": cel.UintType,
+		"google.protobuf.UInt64Value": cel.UintType,
+		"google.protobuf.FloatValue":  cel.DoubleType,
+		"google.protobuf.DoubleValue": cel.DoubleType,
+		"google.protobuf.StringValue": cel.StringType,
+		"google.protobuf.BytesValue":  cel.BytesType,
+	}
+	if celType, ok := wellKnown[fullName]; ok {
+		return celType
+	}
+
+	return cel.ObjectType(fullName)
+}
+
 func validateHoistedRegex(pattern string, regexMap map[string]string) (string, error) {
-	if _, err := regexp.Compile(pattern); err != nil {
+	_, err := regexp.Compile(pattern)
+	if err != nil {
 		return "", fmt.Errorf("invalid RE2 regex in CEL matches(%q): %w", pattern, err)
 	}
+
 	return valir.RegisterRegexAsset(regexMap, pattern), nil
 }

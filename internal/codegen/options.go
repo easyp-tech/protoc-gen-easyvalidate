@@ -1,11 +1,25 @@
 package codegen
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/easyp-tech/protoc-gen-easyvalidate/valir"
+)
+
+var (
+	// ErrUnsupportedLang indicates an unsupported target language option.
+	ErrUnsupportedLang = errors.New("unsupported lang")
+	// ErrInvalidUniqueCodes indicates an unrecognized unique_codes option value.
+	ErrInvalidUniqueCodes = errors.New("invalid unique_codes")
+	// ErrUnknownOption indicates an unknown plugin parameter name.
+	ErrUnknownOption = errors.New("unknown plugin option")
+	// ErrInvalidAPILevel indicates an unrecognized api_level option value.
+	ErrInvalidAPILevel = errors.New("invalid api_level")
+	// ErrInvalidBool indicates a non-boolean value for a boolean option.
+	ErrInvalidBool = errors.New("invalid boolean")
 )
 
 // APILevel selects which Go protobuf accessor style is emitted.
@@ -55,72 +69,18 @@ func (p *OptionsParser) Set(name, value string) error {
 	if p.err != nil {
 		return p.err
 	}
-	// Ignore standard protogen parameters (except default_api_level which informs auto mode).
-	switch {
-	case name == "paths" || name == "module" || name == "annotate_code":
+	if isIgnoredProtogenParam(name) {
 		return nil
-	case strings.HasPrefix(name, "M") || strings.HasPrefix(name, "apilevelM"):
-		return nil
-	case name == "default_api_level":
-		if p.opts.APILevel == APILevelAuto {
-			lvl, err := parseAPILevel(value)
-			if err != nil {
-				p.err = err
-				return err
-			}
-			p.opts.APILevel = lvl
-		}
-		return nil
+	}
+	if name == "default_api_level" {
+		return p.setDefaultAPILevel(value)
+	}
+	err := p.applyOption(name, value)
+	if err != nil {
+		p.err = err
 	}
 
-	switch name {
-	case "lang":
-		v := strings.ToLower(strings.TrimSpace(value))
-		if v != "go" {
-			p.err = fmt.Errorf("unsupported lang %q (supported in v0.1: go)", value)
-			return p.err
-		}
-		p.opts.Lang = v
-	case "api_level":
-		lvl, err := parseAPILevel(value)
-		if err != nil {
-			p.err = err
-			return err
-		}
-		p.opts.APILevel = lvl
-	case "emit_empty":
-		b, err := parseBool(name, value)
-		if err != nil {
-			p.err = err
-			return err
-		}
-		p.opts.EmitEmpty = b
-	case "compat_pgv":
-		b, err := parseBool(name, value)
-		if err != nil {
-			p.err = err
-			return err
-		}
-		p.opts.CompatPGV = b
-	case "unique_codes":
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "error":
-			p.opts.UniqueCodes = valir.UniqueCodesError
-		case "warn":
-			p.opts.UniqueCodes = valir.UniqueCodesWarn
-		case "off":
-			p.opts.UniqueCodes = valir.UniqueCodesOff
-		default:
-			p.err = fmt.Errorf("invalid unique_codes %q (expected error|warn|off)", value)
-			return p.err
-		}
-	case "code_prefix":
-		p.opts.CodePrefix = value
-	default:
-		p.err = fmt.Errorf("unknown plugin option %q", name)
-		return p.err
-	}
-	return nil
+	return err
 }
 
 // Options returns the parsed Options or any accumulated error.
@@ -128,30 +88,112 @@ func (p *OptionsParser) Options() (Options, error) {
 	return p.opts, p.err
 }
 
+func isIgnoredProtogenParam(name string) bool {
+	return name == "paths" || name == "module" || name == "annotate_code" ||
+		strings.HasPrefix(name, "M") || strings.HasPrefix(name, "apilevelM")
+}
+
+func (p *OptionsParser) setDefaultAPILevel(value string) error {
+	if p.opts.APILevel != APILevelAuto {
+		return nil
+	}
+	lvl, err := parseAPILevel(value)
+	if err != nil {
+		p.err = err
+
+		return err
+	}
+	p.opts.APILevel = lvl
+
+	return nil
+}
+
+func (p *OptionsParser) applyOption(name, value string) error {
+	switch name {
+	case "lang":
+		lang := strings.ToLower(strings.TrimSpace(value))
+		if lang != "go" {
+			return fmt.Errorf("%w %q (supported in v0.1: go)", ErrUnsupportedLang, value)
+		}
+		p.opts.Lang = lang
+
+		return nil
+	case "api_level":
+		lvl, err := parseAPILevel(value)
+		if err != nil {
+			return err
+		}
+		p.opts.APILevel = lvl
+
+		return nil
+	case "emit_empty", "compat_pgv":
+		return p.applyBoolOption(name, value)
+	case "unique_codes":
+		return p.applyUniqueCodes(value)
+	case "code_prefix":
+		p.opts.CodePrefix = value
+
+		return nil
+	default:
+		return fmt.Errorf("%w %q", ErrUnknownOption, name)
+	}
+}
+
+func (p *OptionsParser) applyBoolOption(name, value string) error {
+	flag, err := parseBool(name, value)
+	if err != nil {
+		return err
+	}
+	if name == "emit_empty" {
+		p.opts.EmitEmpty = flag
+	} else {
+		p.opts.CompatPGV = flag
+	}
+
+	return nil
+}
+
+func (p *OptionsParser) applyUniqueCodes(value string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "error":
+		p.opts.UniqueCodes = valir.UniqueCodesError
+	case "warn":
+		p.opts.UniqueCodes = valir.UniqueCodesWarn
+	case "off":
+		p.opts.UniqueCodes = valir.UniqueCodesOff
+	default:
+		return fmt.Errorf("%w %q (expected error|warn|off)", ErrInvalidUniqueCodes, value)
+	}
+
+	return nil
+}
+
 // ParseOptions parses a raw comma-separated CodeGeneratorRequest.Parameter string.
 func ParseOptions(raw string) (Options, error) {
-	p := NewOptionsParser()
+	parser := NewOptionsParser()
 	if strings.TrimSpace(raw) == "" {
-		return p.Options()
+		return parser.Options()
 	}
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		k, v, hasEq := strings.Cut(part, "=")
+		key, val, hasEq := strings.Cut(part, "=")
 		if !hasEq {
-			v = "true"
+			val = "true"
 		}
-		if err := p.Set(strings.TrimSpace(k), strings.TrimSpace(v)); err != nil {
+		err := parser.Set(strings.TrimSpace(key), strings.TrimSpace(val))
+		if err != nil {
 			return Options{}, err
 		}
 	}
-	return p.Options()
+
+	return parser.Options()
 }
 
-func parseAPILevel(v string) (APILevel, error) {
-	switch strings.ToLower(strings.TrimSpace(v)) {
+func parseAPILevel(raw string) (APILevel, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "auto":
 		return APILevelAuto, nil
 	case "open", "api_open":
@@ -161,7 +203,7 @@ func parseAPILevel(v string) (APILevel, error) {
 	case "opaque", "api_opaque":
 		return APILevelOpaque, nil
 	default:
-		return APILevelAuto, fmt.Errorf("invalid api_level %q (expected auto|open|hybrid|opaque)", v)
+		return APILevelAuto, fmt.Errorf("%w %q (expected auto|open|hybrid|opaque)", ErrInvalidAPILevel, raw)
 	}
 }
 
@@ -169,9 +211,10 @@ func parseBool(name, value string) (bool, error) {
 	if value == "" {
 		return true, nil
 	}
-	b, err := strconv.ParseBool(value)
+	flag, err := strconv.ParseBool(value)
 	if err != nil {
-		return false, fmt.Errorf("invalid boolean for %q: %q", name, value)
+		return false, fmt.Errorf("%w for %q: %q", ErrInvalidBool, name, value)
 	}
-	return b, nil
+
+	return flag, nil
 }

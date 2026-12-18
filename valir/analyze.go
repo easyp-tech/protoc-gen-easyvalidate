@@ -3,6 +3,7 @@ package valir
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -12,16 +13,37 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
+const (
+	wellKnownFieldMask    = "google.protobuf.FieldMask"
+	maxContextsPerMessage = 64
+)
+
+var (
+	// ErrEmptyNestedPath indicates an empty nested rule or skipped_fields path.
+	ErrEmptyNestedPath = errors.New("empty nested rule path")
+	// ErrNonMessagePathSegment indicates a path traverses past a non-message field.
+	ErrNonMessagePathSegment = errors.New("nested rule path traverses non-message segment")
+	// ErrUnknownNestedField indicates a path segment does not exist on the target message.
+	ErrUnknownNestedField = errors.New("unknown nested field")
+	// ErrNonSingularPathSegment indicates an intermediate path segment is not a singular message.
+	ErrNonSingularPathSegment = errors.New("intermediate nested path segment must be a singular message")
+)
+
+type resolvedNestedPath struct {
+	steps  []protoreflect.FieldDescriptor
+	target protoreflect.FieldDescriptor
+}
+
 func analyzeFiles(files []*File, msgByFullName map[string]*Message, opts ExtractOptions) []Diagnostic {
 	var diags []Diagnostic
 
 	// 1. Validate message & field rules, hoist regex assets, collect contexts, and mark HasOwnRules.
-	for _, f := range files {
+	for _, fileIR := range files {
 		regexMap := make(map[string]string) // pattern -> asset ID
-		for _, m := range f.Messages {
-			diags = append(diags, analyzeMessageTree(f, m, regexMap)...)
+		for _, msgIR := range fileIR.Messages {
+			diags = append(diags, analyzeMessageTree(fileIR, msgIR, regexMap)...)
 		}
-		f.Assets.Regexes = finalizeRegexAssets(regexMap)
+		fileIR.Assets.Regexes = finalizeRegexAssets(regexMap)
 	}
 
 	// 2. Compute transitive HasValidation across arbitrary cyclic message graphs (fixed-point).
@@ -33,279 +55,338 @@ func analyzeFiles(files []*File, msgByFullName map[string]*Message, opts Extract
 	return diags
 }
 
-func analyzeMessageTree(f *File, m *Message, regexMap map[string]string) []Diagnostic {
-	var diags []Diagnostic
+func analyzeMessageTree(fileIR *File, msgIR *Message, regexMap map[string]string) []Diagnostic {
+	ctxSet := collectMessageContexts(msgIR)
 
-	ctxSet := make(map[string]struct{})
-	for _, c := range m.DefaultContexts {
-		ctxSet[c] = struct{}{}
-	}
-	for _, c := range m.CEL {
-		for _, n := range c.Contexts {
-			ctxSet[n] = struct{}{}
-		}
-		for _, n := range c.SkipContexts {
-			ctxSet[n] = struct{}{}
-		}
-	}
+	diags := validateFieldMaskRef(fileIR.Path, msgIR)
+	diags = append(diags, validateMessageOneofs(fileIR.Path, msgIR)...)
+	diags = append(diags, validateNestedRules(fileIR.Path, msgIR, regexMap, ctxSet)...)
+	diags = append(diags, validateDirectFields(fileIR.Path, msgIR, regexMap, ctxSet)...)
 
-	// Validate FieldMaskField reference.
-	if m.FieldMaskField != "" {
-		found := false
-		for _, fld := range m.Fields {
-			if fld.Name == m.FieldMaskField {
-				found = true
-				if fld.MessageName != "google.protobuf.FieldMask" {
-					diags = append(diags, Diagnostic{
-						Severity: SeverityError,
-						File:     f.Path,
-						Message:  m.Name,
-						Field:    fld.Name,
-						Detail:   fmt.Sprintf("field_mask_field %q must have type google.protobuf.FieldMask, got %q", m.FieldMaskField, fld.MessageName),
-					})
-				}
-				break
-			}
-		}
-		if !found {
-			diags = append(diags, Diagnostic{
-				Severity: SeverityError,
-				File:     f.Path,
-				Message:  m.Name,
-				Detail:   fmt.Sprintf("field_mask_field %q does not exist on message %s", m.FieldMaskField, m.Name),
-			})
-		}
+	if len(msgIR.CEL) > 0 || len(msgIR.MessageOneofs) > 0 || len(msgIR.NestedRules) > 0 {
+		msgIR.HasOwnRules = true
+	}
+	if msgIR.PGVDisabled || msgIR.PGVIgnored {
+		msgIR.HasOwnRules = false
 	}
 
-	// Validate MessageOneofRule field names.
-	fieldByName := make(map[string]*Field, len(m.Fields))
-	for _, fld := range m.Fields {
-		fieldByName[fld.Name] = fld
-	}
-	for _, mo := range m.MessageOneofs {
-		if len(mo.Fields) == 0 {
-			diags = append(diags, Diagnostic{
-				Severity: SeverityError,
-				File:     f.Path,
-				Message:  m.Name,
-				Detail:   "message oneof rule must list at least one field",
-			})
-			continue
-		}
-		seen := make(map[string]struct{}, len(mo.Fields))
-		for _, fn := range mo.Fields {
-			if _, ok := fieldByName[fn]; !ok {
-				diags = append(diags, Diagnostic{
-					Severity: SeverityError,
-					File:     f.Path,
-					Message:  m.Name,
-					Field:    fn,
-					Detail:   fmt.Sprintf("message oneof rule references unknown field %q", fn),
-				})
-			}
-			if _, dup := seen[fn]; dup {
-				diags = append(diags, Diagnostic{
-					Severity: SeverityError,
-					File:     f.Path,
-					Message:  m.Name,
-					Field:    fn,
-					Detail:   fmt.Sprintf("message oneof rule lists duplicate field %q", fn),
-				})
-			}
-			seen[fn] = struct{}{}
-		}
-	}
+	diags = append(diags, finalizeMessageContexts(fileIR.Path, msgIR, ctxSet)...)
 
-	// Validate OneofRules contexts.
-	for _, o := range m.Oneofs {
-		if o.Required {
-			m.HasOwnRules = true
-		}
-		for _, c := range o.Contexts {
-			ctxSet[c] = struct{}{}
-		}
-		for _, c := range o.SkipContexts {
-			ctxSet[c] = struct{}{}
-		}
-	}
-
-	if len(m.CEL) > 0 || len(m.MessageOneofs) > 0 || len(m.NestedRules) > 0 {
-		m.HasOwnRules = true
-	}
-
-	// Validate NestedFieldRules paths and inner rules.
-	for _, nr := range m.NestedRules {
-		steps, targetFD, err := resolveNestedPath(m.Descriptor, nr.Path)
-		if err != nil {
-			diags = append(diags, Diagnostic{
-				Severity: SeverityError,
-				File:     f.Path,
-				Message:  m.Name,
-				Field:    nr.Path,
-				Detail:   err.Error(),
-			})
-			continue
-		}
-		nr.Steps = steps
-		diags = append(diags, validateFieldRules(f.Path, m.Name, nr.Path, targetFD, nr.Rules, regexMap, ctxSet)...)
-	}
-
-	// Validate direct field rules.
-	for _, fld := range m.Fields {
-		if fld.Rules == nil {
-			continue
-		}
-		if fld.Rules.HasAnyRule() || len(fld.Rules.SkippedFields) > 0 {
-			m.HasOwnRules = true
-		}
-		diags = append(diags, validateFieldRules(f.Path, m.Name, fld.Name, fld.Descriptor, fld.Rules, regexMap, ctxSet)...)
-	}
-
-	if m.PGVDisabled || m.PGVIgnored {
-		m.HasOwnRules = false
-	}
-
-	m.ContextNames = make([]string, 0, len(ctxSet))
-	for c := range ctxSet {
-		m.ContextNames = append(m.ContextNames, c)
-	}
-	sort.Strings(m.ContextNames)
-	if len(m.ContextNames) > 64 {
-		diags = append(diags, Diagnostic{
-			Severity: SeverityError,
-			File:     f.Path,
-			Message:  m.Name,
-			Detail:   fmt.Sprintf("message %s references %d contexts; maximum supported for zero-alloc bitmask is 64", m.Name, len(m.ContextNames)),
-		})
-	}
-
-	for _, nm := range m.Nested {
-		diags = append(diags, analyzeMessageTree(f, nm, regexMap)...)
+	for _, nestedMsg := range msgIR.Nested {
+		diags = append(diags, analyzeMessageTree(fileIR, nestedMsg, regexMap)...)
 	}
 
 	return diags
 }
 
-func resolveNestedPath(md protoreflect.MessageDescriptor, path string) ([]protoreflect.FieldDescriptor, protoreflect.FieldDescriptor, error) {
-	parts := strings.Split(path, ".")
-	if len(parts) == 0 {
-		return nil, nil, fmt.Errorf("empty nested rule path")
+func collectMessageContexts(msgIR *Message) map[string]struct{} {
+	ctxSet := make(map[string]struct{})
+	for _, name := range msgIR.DefaultContexts {
+		ctxSet[name] = struct{}{}
 	}
+	for _, celRule := range msgIR.CEL {
+		addContextNames(ctxSet, celRule.Contexts, celRule.SkipContexts)
+	}
+	for _, oneof := range msgIR.Oneofs {
+		if oneof.Required {
+			msgIR.HasOwnRules = true
+		}
+		addContextNames(ctxSet, oneof.Contexts, oneof.SkipContexts)
+	}
+
+	return ctxSet
+}
+
+func addContextNames(ctxSet map[string]struct{}, include, skip []string) {
+	for _, name := range include {
+		ctxSet[name] = struct{}{}
+	}
+	for _, name := range skip {
+		ctxSet[name] = struct{}{}
+	}
+}
+
+func validateFieldMaskRef(filePath string, msgIR *Message) []Diagnostic {
+	if msgIR.FieldMaskField == "" {
+		return nil
+	}
+	for _, fld := range msgIR.Fields {
+		if fld.Name != msgIR.FieldMaskField {
+			continue
+		}
+		if fld.MessageName != wellKnownFieldMask {
+			return []Diagnostic{{
+				Severity: SeverityError,
+				File:     filePath,
+				Message:  msgIR.Name,
+				Field:    fld.Name,
+				Detail:   fmt.Sprintf("field_mask_field %q must have type %s, got %q", msgIR.FieldMaskField, wellKnownFieldMask, fld.MessageName),
+			}}
+		}
+
+		return nil
+	}
+
+	return []Diagnostic{{
+		Severity: SeverityError,
+		File:     filePath,
+		Message:  msgIR.Name,
+		Detail:   fmt.Sprintf("field_mask_field %q does not exist on message %s", msgIR.FieldMaskField, msgIR.Name),
+	}}
+}
+
+func validateMessageOneofs(filePath string, msgIR *Message) []Diagnostic {
+	if len(msgIR.MessageOneofs) == 0 {
+		return nil
+	}
+	fieldByName := make(map[string]*Field, len(msgIR.Fields))
+	for _, fld := range msgIR.Fields {
+		fieldByName[fld.Name] = fld
+	}
+	var diags []Diagnostic
+	for _, mo := range msgIR.MessageOneofs {
+		if len(mo.Fields) == 0 {
+			diags = append(diags, Diagnostic{
+				Severity: SeverityError,
+				File:     filePath,
+				Message:  msgIR.Name,
+				Detail:   "message oneof rule must list at least one field",
+			})
+
+			continue
+		}
+		diags = append(diags, validateOneofFieldList(filePath, msgIR.Name, mo.Fields, fieldByName)...)
+	}
+
+	return diags
+}
+
+func validateOneofFieldList(filePath, msgName string, names []string, fieldByName map[string]*Field) []Diagnostic {
+	var diags []Diagnostic
+	seen := make(map[string]struct{}, len(names))
+	for _, fieldName := range names {
+		if _, ok := fieldByName[fieldName]; !ok {
+			diags = append(diags, Diagnostic{
+				Severity: SeverityError,
+				File:     filePath,
+				Message:  msgName,
+				Field:    fieldName,
+				Detail:   fmt.Sprintf("message oneof rule references unknown field %q", fieldName),
+			})
+		}
+		if _, dup := seen[fieldName]; dup {
+			diags = append(diags, Diagnostic{
+				Severity: SeverityError,
+				File:     filePath,
+				Message:  msgName,
+				Field:    fieldName,
+				Detail:   fmt.Sprintf("message oneof rule lists duplicate field %q", fieldName),
+			})
+		}
+		seen[fieldName] = struct{}{}
+	}
+
+	return diags
+}
+
+func validateNestedRules(filePath string, msgIR *Message, regexMap map[string]string, ctxSet map[string]struct{}) []Diagnostic {
+	var diags []Diagnostic
+	for _, nr := range msgIR.NestedRules {
+		resolved, err := resolveNestedPath(msgIR.Descriptor, nr.Path)
+		if err != nil {
+			diags = append(diags, Diagnostic{
+				Severity: SeverityError,
+				File:     filePath,
+				Message:  msgIR.Name,
+				Field:    nr.Path,
+				Detail:   err.Error(),
+			})
+
+			continue
+		}
+		nr.Steps = resolved.steps
+		diags = append(diags, validateFieldRules(filePath, msgIR.Name, nr.Path, resolved.target, nr.Rules, regexMap, ctxSet)...)
+	}
+
+	return diags
+}
+
+func validateDirectFields(filePath string, msgIR *Message, regexMap map[string]string, ctxSet map[string]struct{}) []Diagnostic {
+	var diags []Diagnostic
+	for _, fld := range msgIR.Fields {
+		if fld.Rules == nil {
+			continue
+		}
+		if fld.Rules.HasAnyRule() || len(fld.Rules.SkippedFields) > 0 {
+			msgIR.HasOwnRules = true
+		}
+		diags = append(diags, validateFieldRules(filePath, msgIR.Name, fld.Name, fld.Descriptor, fld.Rules, regexMap, ctxSet)...)
+	}
+
+	return diags
+}
+
+func finalizeMessageContexts(filePath string, msgIR *Message, ctxSet map[string]struct{}) []Diagnostic {
+	msgIR.ContextNames = make([]string, 0, len(ctxSet))
+	for name := range ctxSet {
+		msgIR.ContextNames = append(msgIR.ContextNames, name)
+	}
+	sort.Strings(msgIR.ContextNames)
+	if len(msgIR.ContextNames) <= maxContextsPerMessage {
+		return nil
+	}
+
+	return []Diagnostic{{
+		Severity: SeverityError,
+		File:     filePath,
+		Message:  msgIR.Name,
+		Detail: fmt.Sprintf(
+			"message %s references %d contexts; maximum supported for zero-alloc bitmask is %d",
+			msgIR.Name, len(msgIR.ContextNames), maxContextsPerMessage,
+		),
+	}}
+}
+
+func resolveNestedPath(md protoreflect.MessageDescriptor, path string) (resolvedNestedPath, error) {
+	if path == "" {
+		return resolvedNestedPath{}, ErrEmptyNestedPath
+	}
+	parts := strings.Split(path, ".")
 	cur := md
 	steps := make([]protoreflect.FieldDescriptor, 0, len(parts))
-	for i, part := range parts {
+	for idx, part := range parts {
 		if cur == nil {
-			return nil, nil, fmt.Errorf("nested rule path %q traverses non-message segment before %q", path, part)
+			return resolvedNestedPath{}, fmt.Errorf("%w: path %q before %q", ErrNonMessagePathSegment, path, part)
 		}
 		fd := cur.Fields().ByName(protoreflect.Name(part))
 		if fd == nil {
-			return nil, nil, fmt.Errorf("nested rule path %q: unknown field %q on %s", path, part, cur.FullName())
+			return resolvedNestedPath{}, fmt.Errorf("%w: path %q field %q on %s", ErrUnknownNestedField, path, part, cur.FullName())
 		}
 		steps = append(steps, fd)
-		if i < len(parts)-1 {
+		if idx < len(parts)-1 {
 			if fd.Kind() != protoreflect.MessageKind || fd.Cardinality() == protoreflect.Repeated {
-				return nil, nil, fmt.Errorf("nested rule path %q: intermediate segment %q must be a singular message", path, part)
+				return resolvedNestedPath{}, fmt.Errorf("%w: path %q segment %q", ErrNonSingularPathSegment, path, part)
 			}
 			cur = fd.Message()
 		}
 	}
-	return steps, steps[len(steps)-1], nil
+
+	return resolvedNestedPath{steps: steps, target: steps[len(steps)-1]}, nil
 }
 
 func validateFieldRules(
 	file, msg, fieldName string,
 	fd protoreflect.FieldDescriptor,
-	r *FieldRules,
+	rules *FieldRules,
 	regexMap map[string]string,
 	ctxSet map[string]struct{},
 ) []Diagnostic {
-	if r == nil {
+	if rules == nil {
 		return nil
 	}
 	var diags []Diagnostic
 
-	for _, c := range r.Contexts {
-		ctxSet[c] = struct{}{}
+	collectFieldRuleContexts(rules, ctxSet)
+	diags = append(diags, validateSkippedFields(file, msg, fieldName, fd, rules.SkippedFields)...)
+	if fd != nil {
+		diags = append(diags, checkTypeRuleMatch(file, msg, fieldName, fd, rules)...)
 	}
-	for _, c := range r.SkipContexts {
-		ctxSet[c] = struct{}{}
-	}
-	for _, cel := range r.CEL {
-		for _, c := range cel.Contexts {
-			ctxSet[c] = struct{}{}
-		}
-		for _, c := range cel.SkipContexts {
-			ctxSet[c] = struct{}{}
-		}
-	}
+	diags = append(diags, validateFieldPatterns(file, msg, fieldName, rules, regexMap)...)
+	diags = append(diags, validateCompositeFieldRules(file, msg, fieldName, fd, rules, regexMap, ctxSet)...)
 
-	if len(r.SkippedFields) > 0 {
-		if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsMap() {
+	return diags
+}
+
+func collectFieldRuleContexts(rules *FieldRules, ctxSet map[string]struct{}) {
+	addContextNames(ctxSet, rules.Contexts, rules.SkipContexts)
+	for _, celRule := range rules.CEL {
+		addContextNames(ctxSet, celRule.Contexts, celRule.SkipContexts)
+	}
+}
+
+func validateSkippedFields(file, msg, fieldName string, fd protoreflect.FieldDescriptor, skipped []string) []Diagnostic {
+	if len(skipped) == 0 {
+		return nil
+	}
+	if fd == nil || fd.Kind() != protoreflect.MessageKind || fd.IsMap() {
+		return []Diagnostic{{
+			Severity: SeverityError,
+			File:     file,
+			Message:  msg,
+			Field:    fieldName,
+			Detail:   "skipped_fields can only be applied to message fields",
+		}}
+	}
+	var diags []Diagnostic
+	for _, skipPath := range skipped {
+		_, err := resolveNestedPath(fd.Message(), skipPath)
+		if err != nil {
 			diags = append(diags, Diagnostic{
 				Severity: SeverityError,
 				File:     file,
 				Message:  msg,
 				Field:    fieldName,
-				Detail:   "skipped_fields can only be applied to message fields",
+				Detail:   fmt.Sprintf("invalid skipped_fields entry %q: %v", skipPath, err),
 			})
-		} else {
-			for _, sp := range r.SkippedFields {
-				if _, _, err := resolveNestedPath(fd.Message(), sp); err != nil {
-					diags = append(diags, Diagnostic{
-						Severity: SeverityError,
-						File:     file,
-						Message:  msg,
-						Field:    fieldName,
-						Detail:   fmt.Sprintf("invalid skipped_fields entry %q: %v", sp, err),
-					})
-				}
-			}
 		}
 	}
 
-	if fd != nil {
-		diags = append(diags, checkTypeRuleMatch(file, msg, fieldName, fd, r)...)
-	}
+	return diags
+}
 
-	if r.String != nil && r.String.Pattern != nil {
-		if _, err := regexp.Compile(*r.String.Pattern); err != nil {
+func validateFieldPatterns(file, msg, fieldName string, rules *FieldRules, regexMap map[string]string) []Diagnostic {
+	var diags []Diagnostic
+	if rules.String != nil && rules.String.Pattern != nil {
+		_, err := regexp.Compile(*rules.String.Pattern)
+		if err != nil {
 			diags = append(diags, Diagnostic{
 				Severity: SeverityError,
 				File:     file,
 				Message:  msg,
 				Field:    fieldName,
 				RuleID:   "string.pattern",
-				Detail:   fmt.Sprintf("invalid RE2 regex %q: %v", *r.String.Pattern, err),
+				Detail:   fmt.Sprintf("invalid RE2 regex %q: %v", *rules.String.Pattern, err),
 			})
 		} else {
-			r.String.PatternAssetID = RegisterRegexAsset(regexMap, *r.String.Pattern)
+			rules.String.PatternAssetID = RegisterRegexAsset(regexMap, *rules.String.Pattern)
 		}
 	}
-	if r.Bytes != nil && r.Bytes.Pattern != nil {
-		if _, err := regexp.Compile(*r.Bytes.Pattern); err != nil {
+	if rules.Bytes != nil && rules.Bytes.Pattern != nil {
+		_, err := regexp.Compile(*rules.Bytes.Pattern)
+		if err != nil {
 			diags = append(diags, Diagnostic{
 				Severity: SeverityError,
 				File:     file,
 				Message:  msg,
 				Field:    fieldName,
 				RuleID:   "bytes.pattern",
-				Detail:   fmt.Sprintf("invalid RE2 regex %q: %v", *r.Bytes.Pattern, err),
+				Detail:   fmt.Sprintf("invalid RE2 regex %q: %v", *rules.Bytes.Pattern, err),
 			})
 		} else {
-			r.Bytes.PatternAssetID = RegisterRegexAsset(regexMap, *r.Bytes.Pattern)
+			rules.Bytes.PatternAssetID = RegisterRegexAsset(regexMap, *rules.Bytes.Pattern)
 		}
 	}
 
-	if r.Repeated != nil && r.Repeated.Items != nil {
-		// Validate items rules against the scalar/message kind of the repeated element.
-		diags = append(diags, validateElementFieldRules(file, msg, fieldName+"[]", fd, r.Repeated.Items, regexMap, ctxSet)...)
+	return diags
+}
+
+func validateCompositeFieldRules(
+	file, msg, fieldName string,
+	fd protoreflect.FieldDescriptor,
+	rules *FieldRules,
+	regexMap map[string]string,
+	ctxSet map[string]struct{},
+) []Diagnostic {
+	var diags []Diagnostic
+	if rules.Repeated != nil && rules.Repeated.Items != nil {
+		diags = append(diags, validateElementFieldRules(file, msg, fieldName+"[]", fd, rules.Repeated.Items, regexMap, ctxSet)...)
 	}
-	if r.Map != nil {
-		if r.Map.Keys != nil && fd != nil && fd.IsMap() {
-			diags = append(diags, validateFieldRules(file, msg, fieldName+".key", fd.MapKey(), r.Map.Keys, regexMap, ctxSet)...)
+	if rules.Map != nil && fd != nil && fd.IsMap() {
+		if rules.Map.Keys != nil {
+			diags = append(diags, validateFieldRules(file, msg, fieldName+".key", fd.MapKey(), rules.Map.Keys, regexMap, ctxSet)...)
 		}
-		if r.Map.Values != nil && fd != nil && fd.IsMap() {
-			diags = append(diags, validateFieldRules(file, msg, fieldName+".value", fd.MapValue(), r.Map.Values, regexMap, ctxSet)...)
+		if rules.Map.Values != nil {
+			diags = append(diags, validateFieldRules(file, msg, fieldName+".value", fd.MapValue(), rules.Map.Values, regexMap, ctxSet)...)
 		}
 	}
 
@@ -315,15 +396,15 @@ func validateFieldRules(
 func validateElementFieldRules(
 	file, msg, fieldName string,
 	repeatedFD protoreflect.FieldDescriptor,
-	r *FieldRules,
+	rules *FieldRules,
 	regexMap map[string]string,
 	ctxSet map[string]struct{},
 ) []Diagnostic {
-	if r == nil {
+	if rules == nil {
 		return nil
 	}
 	var diags []Diagnostic
-	if r.Repeated != nil || r.Map != nil {
+	if rules.Repeated != nil || rules.Map != nil {
 		diags = append(diags, Diagnostic{
 			Severity: SeverityError,
 			File:     file,
@@ -333,10 +414,10 @@ func validateElementFieldRules(
 		})
 	}
 	if repeatedFD != nil {
-		diags = append(diags, checkScalarOrMsgKindMatch(file, msg, fieldName, repeatedFD.Kind(), repeatedMessageFullName(repeatedFD), r)...)
+		diags = append(diags, checkScalarOrMsgKindMatch(file, msg, fieldName, repeatedFD.Kind(), repeatedMessageFullName(repeatedFD), rules)...)
 	}
-	// Validate inner patterns & contexts.
-	diags = append(diags, validateFieldRules(file, msg, fieldName, nil, r, regexMap, ctxSet)...)
+	diags = append(diags, validateFieldRules(file, msg, fieldName, nil, rules, regexMap, ctxSet)...)
+
 	return diags
 }
 
@@ -344,111 +425,124 @@ func repeatedMessageFullName(fd protoreflect.FieldDescriptor) string {
 	if fd != nil && fd.Kind() == protoreflect.MessageKind && fd.Message() != nil {
 		return string(fd.Message().FullName())
 	}
+
 	return ""
 }
 
-func checkTypeRuleMatch(file, msg, fieldName string, fd protoreflect.FieldDescriptor, r *FieldRules) []Diagnostic {
-	if !r.HasTypeRules() {
+func checkTypeRuleMatch(file, msg, fieldName string, fd protoreflect.FieldDescriptor, rules *FieldRules) []Diagnostic {
+	if !rules.HasTypeRules() {
 		return nil
 	}
 	if fd.IsMap() {
-		if r.Map == nil {
-			return []Diagnostic{{
-				Severity: SeverityError,
-				File:     file,
-				Message:  msg,
-				Field:    fieldName,
-				Detail:   "map field only accepts map rules",
-			}}
+		if rules.Map == nil {
+			return singleErrorDiag(file, msg, fieldName, "map field only accepts map rules")
 		}
+
 		return nil
 	}
 	if fd.Cardinality() == protoreflect.Repeated {
-		if r.Repeated == nil {
-			return []Diagnostic{{
-				Severity: SeverityError,
-				File:     file,
-				Message:  msg,
-				Field:    fieldName,
-				Detail:   "repeated field only accepts repeated rules",
-			}}
+		if rules.Repeated == nil {
+			return singleErrorDiag(file, msg, fieldName, "repeated field only accepts repeated rules")
 		}
+
 		return nil
 	}
-	if r.Repeated != nil {
-		return []Diagnostic{{
-			Severity: SeverityError,
-			File:     file,
-			Message:  msg,
-			Field:    fieldName,
-			Detail:   "repeated rules can only be applied to repeated fields",
-		}}
+	if rules.Repeated != nil {
+		return singleErrorDiag(file, msg, fieldName, "repeated rules can only be applied to repeated fields")
 	}
-	if r.Map != nil {
-		return []Diagnostic{{
-			Severity: SeverityError,
-			File:     file,
-			Message:  msg,
-			Field:    fieldName,
-			Detail:   "map rules can only be applied to map fields",
-		}}
+	if rules.Map != nil {
+		return singleErrorDiag(file, msg, fieldName, "map rules can only be applied to map fields")
 	}
 	msgName := ""
 	if fd.Kind() == protoreflect.MessageKind && fd.Message() != nil {
 		msgName = string(fd.Message().FullName())
 	}
-	return checkScalarOrMsgKindMatch(file, msg, fieldName, fd.Kind(), msgName, r)
+
+	return checkScalarOrMsgKindMatch(file, msg, fieldName, fd.Kind(), msgName, rules)
 }
 
-func checkScalarOrMsgKindMatch(file, msg, fieldName string, kind protoreflect.Kind, msgFullName string, r *FieldRules) []Diagnostic {
+func singleErrorDiag(file, msg, fieldName, detail string) []Diagnostic {
+	return []Diagnostic{{
+		Severity: SeverityError,
+		File:     file,
+		Message:  msg,
+		Field:    fieldName,
+		Detail:   detail,
+	}}
+}
+
+func checkScalarOrMsgKindMatch(file, msg, fieldName string, kind protoreflect.Kind, msgFullName string, rules *FieldRules) []Diagnostic {
 	effKind := kind
 	if kind == protoreflect.MessageKind {
 		if wk, ok := wrapperKind(msgFullName); ok {
 			effKind = wk
 		}
 	}
+	if mismatched := mismatchedRuleKind(effKind, msgFullName, rules); mismatched != "" {
+		detail := fmt.Sprintf("%s rules cannot be applied to field of kind %s (%s)", mismatched, kind, msgFullName)
 
-	mismatch := func(ruleKind string) []Diagnostic {
-		return []Diagnostic{{
-			Severity: SeverityError,
-			File:     file,
-			Message:  msg,
-			Field:    fieldName,
-			Detail:   fmt.Sprintf("%s rules cannot be applied to field of kind %s (%s)", ruleKind, kind, msgFullName),
-		}}
+		return singleErrorDiag(file, msg, fieldName, detail)
 	}
 
-	switch {
-	case r.Float != nil && effKind != protoreflect.FloatKind:
-		return mismatch("float")
-	case r.Double != nil && effKind != protoreflect.DoubleKind:
-		return mismatch("double")
-	case r.Int32 != nil && effKind != protoreflect.Int32Kind && effKind != protoreflect.Sint32Kind && effKind != protoreflect.Sfixed32Kind:
-		return mismatch(r.Int32.RulePrefix)
-	case r.Int64 != nil && effKind != protoreflect.Int64Kind && effKind != protoreflect.Sint64Kind && effKind != protoreflect.Sfixed64Kind:
-		return mismatch(r.Int64.RulePrefix)
-	case r.UInt32 != nil && effKind != protoreflect.Uint32Kind && effKind != protoreflect.Fixed32Kind:
-		return mismatch(r.UInt32.RulePrefix)
-	case r.UInt64 != nil && effKind != protoreflect.Uint64Kind && effKind != protoreflect.Fixed64Kind:
-		return mismatch(r.UInt64.RulePrefix)
-	case r.Bool != nil && effKind != protoreflect.BoolKind:
-		return mismatch("bool")
-	case r.String != nil && effKind != protoreflect.StringKind:
-		return mismatch("string")
-	case r.Bytes != nil && effKind != protoreflect.BytesKind:
-		return mismatch("bytes")
-	case r.Enum != nil && effKind != protoreflect.EnumKind:
-		return mismatch("enum")
-	case r.Any != nil && msgFullName != "google.protobuf.Any":
-		return mismatch("any")
-	case r.Duration != nil && msgFullName != "google.protobuf.Duration":
-		return mismatch("duration")
-	case r.Timestamp != nil && msgFullName != "google.protobuf.Timestamp":
-		return mismatch("timestamp")
-	case r.FieldMask != nil && msgFullName != "google.protobuf.FieldMask":
-		return mismatch("field_mask")
-	}
 	return nil
+}
+
+func mismatchedRuleKind(effKind protoreflect.Kind, msgFullName string, rules *FieldRules) string {
+	if kind := mismatchedNumericRuleKind(effKind, rules); kind != "" {
+		return kind
+	}
+
+	return mismatchedOtherRuleKind(effKind, msgFullName, rules)
+}
+
+func mismatchedNumericRuleKind(effKind protoreflect.Kind, rules *FieldRules) string {
+	switch {
+	case rules.Float != nil && effKind != protoreflect.FloatKind:
+		return rulePrefixFloat
+	case rules.Double != nil && effKind != protoreflect.DoubleKind:
+		return rulePrefixDouble
+	case rules.Int32 != nil && !isInt32Kind(effKind):
+		return rules.Int32.RulePrefix
+	case rules.Int64 != nil && !isInt64Kind(effKind):
+		return rules.Int64.RulePrefix
+	case rules.UInt32 != nil && effKind != protoreflect.Uint32Kind && effKind != protoreflect.Fixed32Kind:
+		return rules.UInt32.RulePrefix
+	case rules.UInt64 != nil && effKind != protoreflect.Uint64Kind && effKind != protoreflect.Fixed64Kind:
+		return rules.UInt64.RulePrefix
+	default:
+		return ""
+	}
+}
+
+func mismatchedOtherRuleKind(effKind protoreflect.Kind, msgFullName string, rules *FieldRules) string {
+	switch {
+	case rules.Bool != nil && effKind != protoreflect.BoolKind:
+		return "bool"
+	case rules.String != nil && effKind != protoreflect.StringKind:
+		return "string"
+	case rules.Bytes != nil && effKind != protoreflect.BytesKind:
+		return "bytes"
+	case rules.Enum != nil && effKind != protoreflect.EnumKind:
+		return "enum"
+	case rules.Any != nil && msgFullName != "google.protobuf.Any":
+		return "any"
+	case rules.Duration != nil && msgFullName != "google.protobuf.Duration":
+		return "duration"
+	case rules.Timestamp != nil && msgFullName != "google.protobuf.Timestamp":
+		return "timestamp"
+	case rules.FieldMask != nil && msgFullName != wellKnownFieldMask:
+		return "field_mask"
+	default:
+		return ""
+	}
+}
+
+func isInt32Kind(kind protoreflect.Kind) bool {
+	return kind == protoreflect.Int32Kind || kind == protoreflect.Sint32Kind || kind == protoreflect.Sfixed32Kind
+}
+
+func isInt64Kind(kind protoreflect.Kind) bool {
+	return kind == protoreflect.Int64Kind || kind == protoreflect.Sint64Kind || kind == protoreflect.Sfixed64Kind
 }
 
 // RegisterRegexAsset assigns a deterministic package-level Go identifier to a regex pattern.
@@ -459,6 +553,7 @@ func RegisterRegexAsset(regexMap map[string]string, pattern string) string {
 	sum := sha256.Sum256([]byte(pattern))
 	id := "_evRe_" + hex.EncodeToString(sum[:6])
 	regexMap[pattern] = id
+
 	return id
 }
 
@@ -474,8 +569,10 @@ func finalizeRegexAssets(regexMap map[string]string) []RegexAsset {
 		if assets[i].ID != assets[j].ID {
 			return assets[i].ID < assets[j].ID
 		}
+
 		return assets[i].Pattern < assets[j].Pattern
 	})
+
 	return assets
 }
 
@@ -483,45 +580,56 @@ func finalizeRegexAssets(regexMap map[string]string) []RegexAsset {
 // edges using fixed-point iteration so mutually recursive cycles (A <-> B)
 // terminate cleanly without recursion limits.
 func computeTransitiveValidation(files []*File, msgByFullName map[string]*Message) {
-	var all []*Message
-	var collect func(m *Message)
-	collect = func(m *Message) {
-		m.HasValidation = m.HasOwnRules
-		all = append(all, m)
-		for _, nm := range m.Nested {
-			collect(nm)
+	all := collectAllMessages(files)
+	for changed := true; changed; {
+		changed = false
+		for _, msgIR := range all {
+			if msgIR.HasValidation || msgIR.PGVDisabled || msgIR.PGVIgnored {
+				continue
+			}
+			if messageHasValidatedChild(msgIR, msgByFullName) {
+				msgIR.HasValidation = true
+				changed = true
+			}
 		}
 	}
-	for _, f := range files {
-		for _, m := range f.Messages {
-			collect(m)
+}
+
+func collectAllMessages(files []*File) []*Message {
+	var all []*Message
+	var collect func(msgIR *Message)
+	collect = func(msgIR *Message) {
+		msgIR.HasValidation = msgIR.HasOwnRules
+		all = append(all, msgIR)
+		for _, nestedMsg := range msgIR.Nested {
+			collect(nestedMsg)
+		}
+	}
+	for _, fileIR := range files {
+		for _, msgIR := range fileIR.Messages {
+			collect(msgIR)
 		}
 	}
 
-	changed := true
-	for changed {
-		changed = false
-		for _, m := range all {
-			if m.HasValidation || m.PGVDisabled || m.PGVIgnored {
-				continue
-			}
-			for _, fld := range m.Fields {
-				if fld.Rules != nil && (fld.Rules.Ignore == IgnoreAlways || fld.Rules.PGVMessageSkip) {
-					continue
-				}
-				if fld.MessageName == "" || fld.IsWrapper || isWellKnownLeaf(fld.MessageName) {
-					continue
-				}
-				// Cross-file imported messages might validate themselves even if not in targetFiles.
-				child, ok := msgByFullName[fld.MessageName]
-				if !ok || child.HasValidation {
-					m.HasValidation = true
-					changed = true
-					break
-				}
-			}
+	return all
+}
+
+func messageHasValidatedChild(msgIR *Message, msgByFullName map[string]*Message) bool {
+	for _, fld := range msgIR.Fields {
+		if fld.Rules != nil && (fld.Rules.Ignore == IgnoreAlways || fld.Rules.PGVMessageSkip) {
+			continue
+		}
+		if fld.MessageName == "" || fld.IsWrapper || isWellKnownLeaf(fld.MessageName) {
+			continue
+		}
+		// Cross-file imported messages might validate themselves even if not in targetFiles.
+		child, ok := msgByFullName[fld.MessageName]
+		if !ok || child.HasValidation {
+			return true
 		}
 	}
+
+	return false
 }
 
 func isWellKnownLeaf(fullName string) bool {
@@ -529,7 +637,7 @@ func isWellKnownLeaf(fullName string) bool {
 	case "google.protobuf.Timestamp",
 		"google.protobuf.Duration",
 		"google.protobuf.Any",
-		"google.protobuf.FieldMask",
+		wellKnownFieldMask,
 		"google.protobuf.Empty",
 		"google.protobuf.Struct",
 		"google.protobuf.Value",
@@ -540,143 +648,148 @@ func isWellKnownLeaf(fullName string) bool {
 	}
 }
 
-func analyzeUniqueCodes(files []*File, opts ExtractOptions) []Diagnostic {
-	var diags []Diagnostic
-	globalOwners := make(map[string]string) // custom code -> first location
-
-	recordCode := func(f *File, loc, code string, exported map[string]CodeDef) {
-		if code == "" {
-			return
-		}
-		if prev, exists := globalOwners[code]; exists && prev != loc {
-			if opts.UniqueCodes != UniqueCodesOff {
-				sev := SeverityError
-				if opts.UniqueCodes == UniqueCodesWarn {
-					sev = SeverityWarning
-				}
-				diags = append(diags, Diagnostic{
-					Severity: sev,
-					File:     f.Path,
-					Code:     code,
-					Detail:   fmt.Sprintf("duplicate custom validation code %q (first defined at %s, also at %s)", code, prev, loc),
-				})
-			}
-		} else {
-			globalOwners[code] = loc
-		}
-		constName := GoConstName(code)
-		if _, ok := exported[constName]; !ok {
-			exported[constName] = CodeDef{
-				ConstName: constName,
-				Code:      code,
-				Location:  loc,
-			}
-		}
-	}
-
-	var walkMsg func(f *File, m *Message, exported map[string]CodeDef)
-	walkMsg = func(f *File, m *Message, exported map[string]CodeDef) {
-		for _, c := range m.CEL {
-			if c.CustomCode && c.Code != "" {
-				resolved := applyPrefixIfNeeded(f.CodePrefix, c.Code)
-				c.Code = resolved
-				recordCode(f, fmt.Sprintf("%s:%s[cel:%s]", f.Path, m.Name, c.ID), resolved, exported)
-			} else if c.Code == "" {
-				c.Code, _ = ResolveCode(f.CodePrefix, "", nil, c.ID)
-			}
-		}
-		for i, mo := range m.MessageOneofs {
-			if mo.Code != "" {
-				mo.Code = applyPrefixIfNeeded(f.CodePrefix, mo.Code)
-				recordCode(f, fmt.Sprintf("%s:%s[oneof#%d]", f.Path, m.Name, i), mo.Code, exported)
-			}
-		}
-		for _, o := range m.Oneofs {
-			if o.Code != "" {
-				o.Code = applyPrefixIfNeeded(f.CodePrefix, o.Code)
-				recordCode(f, fmt.Sprintf("%s:%s.%s", f.Path, m.Name, o.Name), o.Code, exported)
-			}
-		}
-		for _, fld := range m.Fields {
-			if fld.Rules == nil {
-				continue
-			}
-			loc := fmt.Sprintf("%s:%s.%s", f.Path, m.Name, fld.Name)
-			walkFieldRuleCodes(f, loc, fld.Rules, exported, recordCode)
-		}
-		for _, nr := range m.NestedRules {
-			if nr.Rules == nil {
-				continue
-			}
-			loc := fmt.Sprintf("%s:%s.%s", f.Path, m.Name, nr.Path)
-			walkFieldRuleCodes(f, loc, nr.Rules, exported, recordCode)
-		}
-		for _, nm := range m.Nested {
-			walkMsg(f, nm, exported)
-		}
-	}
-
-	for _, f := range files {
-		exported := make(map[string]CodeDef)
-		for _, m := range f.Messages {
-			walkMsg(f, m, exported)
-		}
-		defs := make([]CodeDef, 0, len(exported))
-		for _, def := range exported {
-			defs = append(defs, def)
-		}
-		slices.SortFunc(defs, func(a, b CodeDef) int {
-			return strings.Compare(a.ConstName, b.ConstName)
-		})
-		f.ExportedCodes = defs
-	}
-
-	return diags
+type codeAnalyzer struct {
+	opts         ExtractOptions
+	globalOwners map[string]string
+	diags        []Diagnostic
 }
 
-func walkFieldRuleCodes(
-	f *File,
-	loc string,
-	r *FieldRules,
-	exported map[string]CodeDef,
-	record func(f *File, loc, code string, exported map[string]CodeDef),
-) {
-	if r == nil {
+func analyzeUniqueCodes(files []*File, opts ExtractOptions) []Diagnostic {
+	analyzer := &codeAnalyzer{
+		opts:         opts,
+		globalOwners: make(map[string]string),
+	}
+	for _, fileIR := range files {
+		exported := make(map[string]CodeDef)
+		for _, msgIR := range fileIR.Messages {
+			analyzer.walkMessage(fileIR, msgIR, exported)
+		}
+		fileIR.ExportedCodes = sortedCodeDefs(exported)
+	}
+
+	return analyzer.diags
+}
+
+func (a *codeAnalyzer) record(fileIR *File, loc, code string, exported map[string]CodeDef) {
+	if code == "" {
 		return
 	}
-	if r.Code != "" {
-		r.Code = applyPrefixIfNeeded(f.CodePrefix, r.Code)
-		record(f, loc, r.Code, exported)
-	}
-	if len(r.RuleCodes) > 0 {
-		keys := make([]string, 0, len(r.RuleCodes))
-		for k := range r.RuleCodes {
-			keys = append(keys, k)
+	if prev, exists := a.globalOwners[code]; exists && prev != loc {
+		if a.opts.UniqueCodes != UniqueCodesOff {
+			sev := SeverityError
+			if a.opts.UniqueCodes == UniqueCodesWarn {
+				sev = SeverityWarning
+			}
+			a.diags = append(a.diags, Diagnostic{
+				Severity: sev,
+				File:     fileIR.Path,
+				Code:     code,
+				Detail:   fmt.Sprintf("duplicate custom validation code %q (first defined at %s, also at %s)", code, prev, loc),
+			})
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			c := applyPrefixIfNeeded(f.CodePrefix, r.RuleCodes[k])
-			r.RuleCodes[k] = c
-			record(f, loc+"["+k+"]", c, exported)
-		}
+	} else {
+		a.globalOwners[code] = loc
 	}
-	for _, c := range r.CEL {
-		if c.CustomCode && c.Code != "" {
-			c.Code = applyPrefixIfNeeded(f.CodePrefix, c.Code)
-			record(f, loc+"[cel:"+c.ID+"]", c.Code, exported)
-		} else if c.Code == "" {
-			c.Code, _ = ResolveCode(f.CodePrefix, r.Code, r.RuleCodes, c.ID)
-		}
-	}
-	if r.Repeated != nil && r.Repeated.Items != nil {
-		walkFieldRuleCodes(f, loc+"[]", r.Repeated.Items, exported, record)
-	}
-	if r.Map != nil {
-		if r.Map.Keys != nil {
-			walkFieldRuleCodes(f, loc+".key", r.Map.Keys, exported, record)
-		}
-		if r.Map.Values != nil {
-			walkFieldRuleCodes(f, loc+".value", r.Map.Values, exported, record)
+	constName := GoConstName(code)
+	if _, ok := exported[constName]; !ok {
+		exported[constName] = CodeDef{
+			ConstName: constName,
+			Code:      code,
+			Location:  loc,
 		}
 	}
+}
+
+func (a *codeAnalyzer) walkMessage(fileIR *File, msgIR *Message, exported map[string]CodeDef) {
+	for _, celRule := range msgIR.CEL {
+		a.walkCELRuleCode(fileIR, fmt.Sprintf("%s:%s[cel:%s]", fileIR.Path, msgIR.Name, celRule.ID), "", nil, celRule, exported)
+	}
+	for idx, mo := range msgIR.MessageOneofs {
+		if mo.Code != "" {
+			mo.Code = applyPrefixIfNeeded(fileIR.CodePrefix, mo.Code)
+			a.record(fileIR, fmt.Sprintf("%s:%s[oneof#%d]", fileIR.Path, msgIR.Name, idx), mo.Code, exported)
+		}
+	}
+	for _, oneof := range msgIR.Oneofs {
+		if oneof.Code != "" {
+			oneof.Code = applyPrefixIfNeeded(fileIR.CodePrefix, oneof.Code)
+			a.record(fileIR, fmt.Sprintf("%s:%s.%s", fileIR.Path, msgIR.Name, oneof.Name), oneof.Code, exported)
+		}
+	}
+	for _, fld := range msgIR.Fields {
+		a.walkFieldRuleCodes(fileIR, fmt.Sprintf("%s:%s.%s", fileIR.Path, msgIR.Name, fld.Name), fld.Rules, exported)
+	}
+	for _, nr := range msgIR.NestedRules {
+		a.walkFieldRuleCodes(fileIR, fmt.Sprintf("%s:%s.%s", fileIR.Path, msgIR.Name, nr.Path), nr.Rules, exported)
+	}
+	for _, nestedMsg := range msgIR.Nested {
+		a.walkMessage(fileIR, nestedMsg, exported)
+	}
+}
+
+func (a *codeAnalyzer) walkFieldRuleCodes(fileIR *File, loc string, rules *FieldRules, exported map[string]CodeDef) {
+	if rules == nil {
+		return
+	}
+	if rules.Code != "" {
+		rules.Code = applyPrefixIfNeeded(fileIR.CodePrefix, rules.Code)
+		a.record(fileIR, loc, rules.Code, exported)
+	}
+	a.walkRuleCodeMap(fileIR, loc, rules.RuleCodes, exported)
+	for _, celRule := range rules.CEL {
+		a.walkCELRuleCode(fileIR, loc+"[cel:"+celRule.ID+"]", rules.Code, rules.RuleCodes, celRule, exported)
+	}
+	if rules.Repeated != nil {
+		a.walkFieldRuleCodes(fileIR, loc+"[]", rules.Repeated.Items, exported)
+	}
+	if rules.Map != nil {
+		a.walkFieldRuleCodes(fileIR, loc+".key", rules.Map.Keys, exported)
+		a.walkFieldRuleCodes(fileIR, loc+".value", rules.Map.Values, exported)
+	}
+}
+
+func (a *codeAnalyzer) walkRuleCodeMap(fileIR *File, loc string, ruleCodes map[string]string, exported map[string]CodeDef) {
+	if len(ruleCodes) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(ruleCodes))
+	for key := range ruleCodes {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		resolved := applyPrefixIfNeeded(fileIR.CodePrefix, ruleCodes[key])
+		ruleCodes[key] = resolved
+		a.record(fileIR, loc+"["+key+"]", resolved, exported)
+	}
+}
+
+func (a *codeAnalyzer) walkCELRuleCode(
+	fileIR *File,
+	loc, fieldCode string,
+	ruleCodes map[string]string,
+	celRule *CELRule,
+	exported map[string]CodeDef,
+) {
+	if celRule.CustomCode && celRule.Code != "" {
+		celRule.Code = applyPrefixIfNeeded(fileIR.CodePrefix, celRule.Code)
+		a.record(fileIR, loc, celRule.Code, exported)
+
+		return
+	}
+	if celRule.Code == "" {
+		celRule.Code, _ = ResolveCode(fileIR.CodePrefix, fieldCode, ruleCodes, celRule.ID)
+	}
+}
+
+func sortedCodeDefs(exported map[string]CodeDef) []CodeDef {
+	defs := make([]CodeDef, 0, len(exported))
+	for _, def := range exported {
+		defs = append(defs, def)
+	}
+	slices.SortFunc(defs, func(left, right CodeDef) int {
+		return strings.Compare(left.ConstName, right.ConstName)
+	})
+
+	return defs
 }

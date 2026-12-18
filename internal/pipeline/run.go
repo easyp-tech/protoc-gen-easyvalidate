@@ -3,12 +3,12 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"google.golang.org/protobuf/compiler/protogen"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 	pluginpb "google.golang.org/protobuf/types/pluginpb"
@@ -19,16 +19,62 @@ import (
 	"github.com/easyp-tech/protoc-gen-easyvalidate/valir"
 )
 
+var (
+	// ErrNilRequest indicates Run was called with a nil CodeGeneratorRequest.
+	ErrNilRequest = errors.New("nil CodeGeneratorRequest")
+	// ErrGenerationFailed indicates one or more semantic/CEL validation errors occurred.
+	ErrGenerationFailed = errors.New("protoc-gen-easyvalidate failed")
+	// ErrUnsupportedLanguage indicates no renderer is registered for the requested lang.
+	ErrUnsupportedLanguage = errors.New("unsupported target language")
+)
+
 // Run executes all 6 compilation phases and returns a deterministic CodeGeneratorResponse.
 func Run(req *pluginpb.CodeGeneratorRequest) *pluginpb.CodeGeneratorResponse {
 	if req == nil {
-		return errorResponse(fmt.Errorf("nil CodeGeneratorRequest"))
+		return errorResponse(ErrNilRequest)
 	}
 
-	// Phase 1: Ingress, option parsing & protogen request prep.
+	plugin, parsedOpts, err := initPlugin(req)
+	if err != nil {
+		if plugin != nil {
+			plugin.Error(err)
+
+			return plugin.Response()
+		}
+
+		return errorResponse(err)
+	}
+
+	irFiles, err := extractAndCompile(plugin, parsedOpts)
+	if err != nil {
+		plugin.Error(err)
+
+		return plugin.Response()
+	}
+
+	err = renderFiles(parsedOpts.Lang, codegen.RenderContext{
+		Plugin:  plugin,
+		Options: parsedOpts,
+	}, irFiles)
+	if err != nil {
+		plugin.Error(err)
+
+		return plugin.Response()
+	}
+
+	// Phase 6: Deterministic response assembly.
+	resp := plugin.Response()
+	sort.Slice(resp.GetFile(), func(i, j int) bool {
+		return resp.GetFile()[i].GetName() < resp.GetFile()[j].GetName()
+	})
+
+	return resp
+}
+
+func initPlugin(req *pluginpb.CodeGeneratorRequest) (*protogen.Plugin, codegen.Options, error) {
 	opts, err := codegen.ParseOptions(req.GetParameter())
 	if err != nil {
-		return errorResponse(err)
+		return nil, codegen.Options{}, fmt.Errorf("parse options: %w", err)
 	}
 	codegen.PrepareRequestForProtogen(req, opts)
 
@@ -37,7 +83,7 @@ func Run(req *pluginpb.CodeGeneratorRequest) *pluginpb.CodeGeneratorResponse {
 		ParamFunc: optParser.Set,
 	}).New(req)
 	if err != nil {
-		return errorResponse(err)
+		return nil, codegen.Options{}, fmt.Errorf("init protogen plugin: %w", err)
 	}
 
 	plugin.SupportedFeatures = uint64(
@@ -49,11 +95,13 @@ func Run(req *pluginpb.CodeGeneratorRequest) *pluginpb.CodeGeneratorResponse {
 
 	parsedOpts, err := optParser.Options()
 	if err != nil {
-		plugin.Error(err)
-		return plugin.Response()
+		return plugin, codegen.Options{}, fmt.Errorf("finalize options: %w", err)
 	}
 
-	// Collect all descriptors and target descriptors.
+	return plugin, parsedOpts, nil
+}
+
+func extractAndCompile(plugin *protogen.Plugin, parsedOpts codegen.Options) ([]*valir.File, error) {
 	allFDs := make([]protoreflect.FileDescriptor, 0, len(plugin.Files))
 	targetFDs := make([]protoreflect.FileDescriptor, 0, len(plugin.Files))
 	for _, pf := range plugin.Files {
@@ -73,59 +121,51 @@ func Run(req *pluginpb.CodeGeneratorRequest) *pluginpb.CodeGeneratorResponse {
 	// Phase 4: Strict AOT CEL compilation and regex hoisting.
 	celComp, err := celcompiler.NewFromDescriptors(allFDs)
 	if err != nil {
-		plugin.Error(err)
-		return plugin.Response()
+		return nil, fmt.Errorf("init cel compiler: %w", err)
 	}
-	for _, f := range irFiles {
-		diags = append(diags, celComp.CompileFile(f)...)
-	}
-
-	// Aggregate all error diagnostics so callers fix every issue in a single run.
-	var errMsgs []string
-	for _, d := range diags {
-		if d.Severity == valir.SeverityError {
-			errMsgs = append(errMsgs, d.Error())
-		}
-	}
-	if len(errMsgs) > 0 {
-		sort.Strings(errMsgs)
-		plugin.Error(fmt.Errorf("protoc-gen-easyvalidate failed with %d error(s):\n  - %s", len(errMsgs), strings.Join(errMsgs, "\n  - ")))
-		return plugin.Response()
+	for _, fileIR := range irFiles {
+		diags = append(diags, celComp.CompileFile(fileIR)...)
 	}
 
-	// Phase 5: Language Renderer dispatch.
-	renderer, err := selectRenderer(parsedOpts.Lang)
+	err = formatDiagnosticErrors(diags)
 	if err != nil {
-		plugin.Error(err)
-		return plugin.Response()
-	}
-	if err := renderer.Render(codegen.RenderContext{
-		Plugin:  plugin,
-		Options: parsedOpts,
-	}, irFiles); err != nil {
-		plugin.Error(err)
-		return plugin.Response()
+		return nil, err
 	}
 
-	// Phase 6: Deterministic response assembly.
-	resp := plugin.Response()
-	sort.Slice(resp.File, func(i, j int) bool {
-		return resp.File[i].GetName() < resp.File[j].GetName()
-	})
-	return resp
+	return irFiles, nil
 }
 
-func selectRenderer(lang string) (codegen.Renderer, error) {
+func formatDiagnosticErrors(diags []valir.Diagnostic) error {
+	var errMsgs []string
+	for _, diag := range diags {
+		if diag.Severity == valir.SeverityError {
+			errMsgs = append(errMsgs, diag.Error())
+		}
+	}
+	if len(errMsgs) == 0 {
+		return nil
+	}
+	sort.Strings(errMsgs)
+
+	return fmt.Errorf("%w with %d error(s):\n  - %s", ErrGenerationFailed, len(errMsgs), strings.Join(errMsgs, "\n  - "))
+}
+
+func renderFiles(lang string, ctx codegen.RenderContext, files []*valir.File) error {
 	switch lang {
 	case "", "go":
-		return golang.NewRenderer(), nil
+		err := golang.NewRenderer().Render(ctx, files)
+		if err != nil {
+			return fmt.Errorf("render go validators: %w", err)
+		}
+
+		return nil
 	default:
-		return nil, fmt.Errorf("unsupported target language %q", lang)
+		return fmt.Errorf("%w %q", ErrUnsupportedLanguage, lang)
 	}
 }
 
 func errorResponse(err error) *pluginpb.CodeGeneratorResponse {
 	return &pluginpb.CodeGeneratorResponse{
-		Error: proto.String(err.Error()),
+		Error: new(err.Error()),
 	}
 }
