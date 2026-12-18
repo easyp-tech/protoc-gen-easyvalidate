@@ -74,10 +74,10 @@ func TestNormalizeLang(t *testing.T) {
 	}
 }
 
-func TestDefaultRegistryWave2(t *testing.T) {
+func TestDefaultRegistryAllLanguages(t *testing.T) {
 	t.Parallel()
 
-	wantLangs := []string{"dart", "java", "kotlin", "python", "rust", "swift", "typescript"}
+	wantLangs := []string{"cpp", "csharp", "dart", "java", "kotlin", "python", "rust", "swift", "typescript"}
 	if langs := SupportedLanguages(); !slices.Equal(langs, wantLangs) {
 		t.Fatalf("SupportedLanguages() = %v, want %v", langs, wantLangs)
 	}
@@ -98,6 +98,9 @@ func TestDefaultRegistryWave2(t *testing.T) {
 		{query: "dart", wantLang: "dart"},
 		{query: "rust", wantLang: "rust"},
 		{query: "rs", wantLang: "rust"},
+		{query: "csharp", wantLang: "csharp"},
+		{query: "cs", wantLang: "csharp"},
+		{query: "cpp", wantLang: "cpp"},
 	}
 	for _, tc := range cases {
 		if !reg.Has(tc.query) {

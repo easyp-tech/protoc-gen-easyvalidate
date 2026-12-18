@@ -1,6 +1,6 @@
 [package]
 name = "easyvalidate-runtime"
-version = "0.3.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Zero-allocation runtime support library for protoc-gen-easyvalidate Rust validators (prost + tonic)."

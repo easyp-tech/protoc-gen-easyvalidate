@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Buf.Validate;
+using Buf.Validate.Conformance.Harness;
+using EasyP.Validate.Runtime;
+using Google.Protobuf;
+using Google.Protobuf.Reflection;
+using Google.Protobuf.WellKnownTypes;
+
+namespace EasyP.Validate.Conformance
+{
+    public sealed class Entry
+    {
+        public Entry(MessageParser parser, Action<IMessage> validator)
+        {
+            Parser = parser;
+            Validator = validator;
+        }
+
+        public MessageParser Parser { get; }
+        public Action<IMessage> Validator { get; }
+    }
+
+    internal readonly struct ProtoFieldMeta
+    {
+        public ProtoFieldMeta(int number, string name, FieldDescriptorProto.Types.Type type, string typeName)
+        {
+            Number = number;
+            Name = name;
+            Type = type;
+            TypeName = typeName;
+        }
+
+        public int Number { get; }
+        public string Name { get; }
+        public FieldDescriptorProto.Types.Type Type { get; }
+        public string TypeName { get; }
+    }
+
+    public static class ExecutorMain
+    {
+        public static int Main()
+        {
+            byte[] input;
+            using (Stream stdin = Console.OpenStandardInput())
+            using (var ms = new MemoryStream())
+            {
+                stdin.CopyTo(ms);
+                input = ms.ToArray();
+            }
+
+            TestConformanceRequest req = TestConformanceRequest.Parser.ParseFrom(input);
+
+            var registry = new Dictionary<string, Entry>(1024, StringComparer.Ordinal);
+            var compileErrors = new Dictionary<string, string>(128, StringComparer.Ordinal);
+            ExecutorRegistry.RegisterAll(registry, compileErrors);
+
+            var msgFields = new Dictionary<string, Dictionary<string, ProtoFieldMeta>>(StringComparer.Ordinal);
+            var extMap = new Dictionary<string, ProtoFieldMeta>(StringComparer.Ordinal);
+            IndexDescriptorMeta(req.Fdset, msgFields, extMap);
+
+            var resp = new TestConformanceResponse();
+            foreach (KeyValuePair<string, Any> item in req.Cases)
+            {
+                resp.Results[item.Key] = RunCase(
+                    item.Value.TypeUrl,
+                    item.Value.Value,
+                    registry,
+                    compileErrors,
+                    msgFields,
+                    extMap);
+            }
+
+            byte[] output = resp.ToByteArray();
+            using (Stream stdout = Console.OpenStandardOutput())
+            {
+                stdout.Write(output, 0, output.Length);
+                stdout.Flush();
+            }
+            return 0;
+        }
+
+        private static TestResult RunCase(
+            string typeUrl,
+            ByteString raw,
+            Dictionary<string, Entry> registry,
+            Dictionary<string, string> compileErrors,
+            Dictionary<string, Dictionary<string, ProtoFieldMeta>> msgFields,
+            Dictionary<string, ProtoFieldMeta> extMap)
+        {
+            string fullName = typeUrl;
+            int slash = fullName.LastIndexOf('/');
+            if (slash >= 0)
+            {
+                fullName = fullName.Substring(slash + 1);
+            }
+            if (compileErrors.TryGetValue(fullName, out string? compErr))
+            {
+                return new TestResult { CompilationError = compErr };
+            }
+            if (string.Equals(fullName, "google.protobuf.Any", StringComparison.Ordinal))
+            {
+                return new TestResult { Success = true };
+            }
+            if (!registry.TryGetValue(fullName, out Entry? entry))
+            {
+                return new TestResult { UnexpectedError = "unknown message type: " + fullName };
+            }
+
+            IMessage msg;
+            try
+            {
+                msg = entry.Parser.ParseFrom(raw);
+            }
+            catch (Exception ex)
+            {
+                return new TestResult { UnexpectedError = "unmarshal case: " + ex.Message };
+            }
+
+            try
+            {
+                entry.Validator(msg);
+                return new TestResult { Success = true };
+            }
+            catch (ValidationError ve)
+            {
+                var outViolations = new Violations();
+                for (int i = 0; i < ve.Violations.Count; i++)
+                {
+                    EasyP.Validate.Runtime.Violation v = ve.Violations[i];
+                    var bv = new Buf.Validate.Violation
+                    {
+                        RuleId = v.RuleId,
+                        Message = v.Message,
+                    };
+                    if (v.ForKey)
+                    {
+                        bv.ForKey = true;
+                    }
+                    if (v.FieldPath.Count > 0)
+                    {
+                        bv.Field = ToProtoFieldPath(v.FieldPath);
+                    }
+                    if (v.RulePath.Length > 0)
+                    {
+                        FieldPath? rp = UnmarshalRulePath("buf.validate.FieldRules", v.RulePath, msgFields, extMap);
+                        if (rp != null)
+                        {
+                            bv.Rule = rp;
+                        }
+                    }
+                    outViolations.Violations_.Add(bv);
+                }
+                return new TestResult { ValidationError = outViolations };
+            }
+            catch (ValidationRuntimeException re)
+            {
+                return new TestResult { RuntimeError = re.Message };
+            }
+            catch (Exception ex)
+            {
+                return new TestResult { UnexpectedError = ex.GetType().FullName + ": " + ex.Message };
+            }
+        }
+
+        private static FieldPath ToProtoFieldPath(IReadOnlyList<EasyP.Validate.Runtime.FieldPathElement> elems)
+        {
+            var outPath = new FieldPath();
+            for (int i = 0; i < elems.Count; i++)
+            {
+                EasyP.Validate.Runtime.FieldPathElement elem = elems[i];
+                var pe = new Buf.Validate.FieldPathElement
+                {
+                    FieldName = elem.FieldName,
+                };
+                if (elem.FieldNumber != 0)
+                {
+                    pe.FieldNumber = elem.FieldNumber;
+                }
+                if (elem.FieldType != 0)
+                {
+                    pe.FieldType = (FieldDescriptorProto.Types.Type)elem.FieldType;
+                }
+                switch (elem.SubscriptKind)
+                {
+                    case SubscriptKind.None:
+                        break;
+                    case SubscriptKind.Index:
+                        pe.Index = elem.Index;
+                        break;
+                    case SubscriptKind.BoolKey:
+                        pe.BoolKey = elem.BoolKey;
+                        break;
+                    case SubscriptKind.IntKey:
+                        pe.IntKey = elem.IntKey;
+                        break;
+                    case SubscriptKind.UintKey:
+                        pe.UintKey = elem.UintKey;
+                        break;
+                    case SubscriptKind.StringKey:
+                        pe.StringKey = elem.StringKey;
+                        break;
+                }
+                if (elem.SubscriptKind != SubscriptKind.None)
+                {
+                    if (elem.KeyType != 0)
+                    {
+                        pe.KeyType = (FieldDescriptorProto.Types.Type)elem.KeyType;
+                    }
+                    if (elem.ValueType != 0)
+                    {
+                        pe.ValueType = (FieldDescriptorProto.Types.Type)elem.ValueType;
+                    }
+                }
+                outPath.Elements.Add(pe);
+            }
+            return outPath;
+        }
+
+        private static void IndexDescriptorMeta(
+            FileDescriptorSet? fds,
+            Dictionary<string, Dictionary<string, ProtoFieldMeta>> msgFields,
+            Dictionary<string, ProtoFieldMeta> extMap)
+        {
+            // Always index compiled buf.validate descriptors as baseline.
+            FileDescriptorProto validateFdp = FileDescriptorProto.Parser.ParseFrom(ValidateReflection.Descriptor.SerializedData);
+            IndexFileProto(validateFdp, msgFields, extMap);
+
+            if (fds == null)
+            {
+                return;
+            }
+            for (int i = 0; i < fds.File.Count; i++)
+            {
+                IndexFileProto(fds.File[i], msgFields, extMap);
+            }
+        }
+
+        private static void IndexFileProto(
+            FileDescriptorProto fdp,
+            Dictionary<string, Dictionary<string, ProtoFieldMeta>> msgFields,
+            Dictionary<string, ProtoFieldMeta> extMap)
+        {
+            string pkg = fdp.Package ?? string.Empty;
+            for (int i = 0; i < fdp.Extension.Count; i++)
+            {
+                FieldDescriptorProto ext = fdp.Extension[i];
+                string fullName = pkg.Length > 0 ? pkg + "." + ext.Name : ext.Name;
+                extMap[fullName] = new ProtoFieldMeta(ext.Number, fullName, ext.Type, ext.TypeName ?? string.Empty);
+            }
+            for (int i = 0; i < fdp.MessageType.Count; i++)
+            {
+                IndexMessageProto(pkg, fdp.MessageType[i], msgFields, extMap);
+            }
+        }
+
+        private static void IndexMessageProto(
+            string prefix,
+            DescriptorProto msg,
+            Dictionary<string, Dictionary<string, ProtoFieldMeta>> msgFields,
+            Dictionary<string, ProtoFieldMeta> extMap)
+        {
+            string fullName = prefix.Length > 0 ? prefix + "." + msg.Name : msg.Name;
+            var fields = new Dictionary<string, ProtoFieldMeta>(msg.Field.Count, StringComparer.Ordinal);
+            for (int i = 0; i < msg.Field.Count; i++)
+            {
+                FieldDescriptorProto f = msg.Field[i];
+                fields[f.Name] = new ProtoFieldMeta(f.Number, f.Name, f.Type, f.TypeName ?? string.Empty);
+            }
+            msgFields[fullName] = fields;
+
+            for (int i = 0; i < msg.Extension.Count; i++)
+            {
+                FieldDescriptorProto ext = msg.Extension[i];
+                string extFull = fullName + "." + ext.Name;
+                extMap[extFull] = new ProtoFieldMeta(ext.Number, extFull, ext.Type, ext.TypeName ?? string.Empty);
+            }
+            for (int i = 0; i < msg.NestedType.Count; i++)
+            {
+                IndexMessageProto(fullName, msg.NestedType[i], msgFields, extMap);
+            }
+        }
+
+        private static FieldPath? UnmarshalRulePath(
+            string rootMsgName,
+            string path,
+            Dictionary<string, Dictionary<string, ProtoFieldMeta>> msgFields,
+            Dictionary<string, ProtoFieldMeta> extMap)
+        {
+            var outPath = new FieldPath();
+            string curMsg = rootMsgName;
+            string rem = path;
+            while (rem.Length > 0)
+            {
+                string seg;
+                bool isExt = false;
+                if (rem[0] == '[')
+                {
+                    int end = rem.IndexOf(']');
+                    if (end < 0)
+                    {
+                        return null;
+                    }
+                    isExt = true;
+                    seg = rem.Substring(1, end - 1);
+                    rem = rem.Substring(end + 1);
+                    if (rem.StartsWith(".", StringComparison.Ordinal))
+                    {
+                        rem = rem.Substring(1);
+                    }
+                }
+                else
+                {
+                    int dot = rem.IndexOf('.');
+                    if (dot >= 0)
+                    {
+                        seg = rem.Substring(0, dot);
+                        rem = rem.Substring(dot + 1);
+                    }
+                    else
+                    {
+                        seg = rem;
+                        rem = string.Empty;
+                    }
+                }
+
+                string idxStr = string.Empty;
+                if (!isExt)
+                {
+                    int lb = seg.IndexOf('[');
+                    if (lb >= 0 && seg.EndsWith("]", StringComparison.Ordinal))
+                    {
+                        idxStr = seg.Substring(lb + 1, seg.Length - lb - 2);
+                        seg = seg.Substring(0, lb);
+                    }
+                }
+
+                ProtoFieldMeta meta;
+                if (isExt)
+                {
+                    if (!extMap.TryGetValue(seg, out meta))
+                    {
+                        return null;
+                    }
+                }
+                else
+                {
+                    if (!msgFields.TryGetValue(curMsg, out Dictionary<string, ProtoFieldMeta>? fields)
+                        || !fields.TryGetValue(seg, out meta))
+                    {
+                        return null;
+                    }
+                }
+
+                string fieldName = isExt ? "[" + meta.Name + "]" : meta.Name;
+                var el = new Buf.Validate.FieldPathElement
+                {
+                    FieldNumber = meta.Number,
+                    FieldName = fieldName,
+                    FieldType = meta.Type,
+                };
+                if (idxStr.Length > 0)
+                {
+                    el.Index = ulong.Parse(idxStr, System.Globalization.CultureInfo.InvariantCulture);
+                }
+                outPath.Elements.Add(el);
+                if (meta.Type == FieldDescriptorProto.Types.Type.Message && meta.TypeName.Length > 0)
+                {
+                    curMsg = meta.TypeName.TrimStart('.');
+                }
+            }
+            return outPath;
+        }
+    }
+}

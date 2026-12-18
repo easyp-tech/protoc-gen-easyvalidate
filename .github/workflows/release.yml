@@ -40,6 +40,30 @@ jobs:
             exit 1
           fi
 
+      - name: Check all 7 runtime manifest versions match the release tag
+        run: |
+          python_version="$(python3 -c 'import tomllib; print(tomllib.load(open("runtime/python/pyproject.toml", "rb"))["project"]["version"])')"
+          typescript_version="$(node -p 'require("./runtime/typescript/package.json").version')"
+          jvm_version="$(sed -n 's/^[[:space:]]*version = "\(.*\)"/\1/p' runtime/jvm/build.gradle.kts | head -n 1)"
+          dart_version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]]*\)/\1/p' runtime/dart/pubspec.yaml | head -n 1)"
+          rust_version="$(python3 -c 'import tomllib; print(tomllib.load(open("runtime/rust/Cargo.toml", "rb"))["package"]["version"])')"
+          csharp_version="$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' runtime/csharp/EasyP.Validate.Runtime.csproj | head -n 1)"
+          cpp_version="$(sed -n 's/^project(easyvalidate_runtime VERSION \([^[:space:]]*\).*/\1/p' runtime/cpp/CMakeLists.txt | head -n 1)"
+
+          for pair in \
+            "runtime/python:${python_version}" \
+            "runtime/typescript:${typescript_version}" \
+            "runtime/jvm:${jvm_version}" \
+            "runtime/dart:${dart_version}" \
+            "runtime/rust:${rust_version}" \
+            "runtime/csharp:${csharp_version}" \
+            "runtime/cpp:${cpp_version}"; do
+            if [[ -z "${pair#*:}" || "v${pair#*:}" != "${GITHUB_REF_NAME}" ]]; then
+              echo "${pair%%:*} version '${pair#*:}' does not match tag ${GITHUB_REF_NAME}" >&2
+              exit 1
+            fi
+          done
+
       - name: Create release
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -47,3 +71,266 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  runtime-artifacts:
+    # Packs and attaches built runtime distributions to the GitHub Release so
+    # they can be installed directly from the release alongside or without registries.
+    needs: [release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build and pack runtime distributions
+        run: |
+          mkdir -p dist
+          version="${GITHUB_REF_NAME#v}"
+
+          # Python sdist + wheel
+          python -m pip install --upgrade build
+          python -m build runtime/python --outdir dist
+
+          # TypeScript npm tarball
+          (cd runtime/typescript && npm ci && npm pack --pack-destination ../../dist)
+
+          # JVM (Java + Kotlin) JARs
+          gradle --no-daemon -p runtime/jvm assemble --console=plain
+          cp runtime/jvm/runtime/build/libs/*.jar dist/
+          cp runtime/jvm/runtime-kotlin/build/libs/*.jar dist/
+
+          # Dart source tarball
+          tar -czf "dist/easyvalidate_runtime-dart-${version}.tar.gz" -C runtime/dart pubspec.yaml analysis_options.yaml lib
+
+          # Rust crate archive
+          (cd runtime/rust && cargo package)
+          cp runtime/rust/target/package/*.crate dist/
+
+          # C# NuGet package
+          dotnet pack runtime/csharp/EasyP.Validate.Runtime.csproj -c Release -o dist
+
+          # C++20 header-only archive
+          tar -czf "dist/easyvalidate-runtime-cpp-${version}.tar.gz" -C runtime/cpp CMakeLists.txt include
+
+      - name: Upload runtime distributions to GitHub Release
+        run: gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  python-runtime:
+    # PyPI trusted publishing: easyp-validate-runtime must list this repository
+    # and workflow as a trusted publisher. Enabled when PUBLISH_PYPI == "true".
+    if: vars.PUBLISH_PYPI == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check runtime version matches the tag
+        run: |
+          version="$(python -c 'import tomllib; print(tomllib.load(open("runtime/python/pyproject.toml", "rb"))["project"]["version"])')"
+          if [[ "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "runtime/python version ${version} does not match tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Build distribution
+        run: |
+          python -m pip install --upgrade build
+          python -m build runtime/python --outdir dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  typescript-runtime:
+    # npm trusted publishing: @easyp-tech/validate-runtime must list this
+    # repository and workflow as a trusted publisher. Enabled when PUBLISH_NPM == "true".
+    if: vars.PUBLISH_NPM == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Check runtime version matches the tag
+        working-directory: runtime/typescript
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [[ "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "runtime/typescript version ${version} does not match tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Build, test, and publish to npm
+        working-directory: runtime/typescript
+        run: |
+          npm ci
+          npm test
+          npm publish --provenance --access public
+
+  jvm-runtime:
+    # Maven Central (Central Portal) requires the tech.easyp namespace and secrets:
+    # MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, SIGNING_KEY, SIGNING_KEY_PASSWORD.
+    # Enabled when PUBLISH_MAVEN_CENTRAL == "true".
+    if: vars.PUBLISH_MAVEN_CENTRAL == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: maven-central
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14"
+
+      - name: Check runtime version matches the tag
+        run: |
+          version="$(sed -n 's/^[[:space:]]*version = "\(.*\)"/\1/p' runtime/jvm/build.gradle.kts | head -n 1)"
+          if [[ "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "runtime/jvm version ${version} does not match tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Publish to Maven Central
+        run: gradle --no-daemon -p runtime/jvm publishAndReleaseToMavenCentral --console=plain
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+
+  dart-runtime:
+    # pub.dev automated OIDC publishing: easyvalidate_runtime must be configured
+    # for GitHub Actions publishing from this repository. Enabled when PUBLISH_PUBDEV == "true".
+    if: vars.PUBLISH_PUBDEV == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: pubdev
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Check runtime version matches the tag
+        run: |
+          version="$(sed -n 's/^version:[[:space:]]*\([^[:space:]]*\)/\1/p' runtime/dart/pubspec.yaml | head -n 1)"
+          if [[ "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "runtime/dart version ${version} does not match tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Verify and publish to pub.dev
+        working-directory: runtime/dart
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+          dart pub publish --force
+
+  rust-runtime:
+    # crates.io publishing requires CARGO_REGISTRY_TOKEN secret.
+    # Enabled when PUBLISH_CRATES == "true".
+    if: vars.PUBLISH_CRATES == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: crates
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check runtime version matches the tag
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("runtime/rust/Cargo.toml", "rb"))["package"]["version"])')"
+          if [[ "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "runtime/rust version ${version} does not match tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Test and publish to crates.io
+        working-directory: runtime/rust
+        run: |
+          cargo test
+          cargo test --features tonic
+          cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  csharp-runtime:
+    # NuGet publishing requires NUGET_API_KEY secret.
+    # Enabled when PUBLISH_NUGET == "true".
+    if: vars.PUBLISH_NUGET == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: nuget
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Check runtime version matches the tag
+        run: |
+          version="$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' runtime/csharp/EasyP.Validate.Runtime.csproj | head -n 1)"
+          if [[ "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "runtime/csharp version ${version} does not match tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+
+      - name: Test, pack, and publish to NuGet
+        run: |
+          dotnet test runtime/csharp/tests/EasyP.Validate.Runtime.Tests.csproj /warnaserror
+          dotnet pack runtime/csharp/EasyP.Validate.Runtime.csproj -c Release -o dist
+          dotnet nuget push dist/*.nupkg \
+            --api-key "${NUGET_API_KEY}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}

@@ -1,0 +1,308 @@
+#include <cstdint>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include <google/protobuf/descriptor.pb.h>
+
+#include "buf/validate/conformance/harness/harness.pb.h"
+#include "buf/validate/validate.pb.h"
+#include "easyvalidate/runtime.hpp"
+
+namespace easyvalidate_conformance {
+
+using ValidateFn = std::function<bool(std::string_view raw, ::easyvalidate::ValidationResult& out)>;
+
+void RegisterAllConformanceMessages(
+    std::unordered_map<std::string, ValidateFn>& reg,
+    std::unordered_map<std::string, std::string>& errs);
+
+namespace {
+
+struct DescriptorIndex {
+  std::unordered_map<std::string, ::google::protobuf::FieldDescriptorProto> exts;
+  std::unordered_map<std::string, ::google::protobuf::DescriptorProto> msgs;
+
+  void Ingest(const ::google::protobuf::FileDescriptorSet& fds) {
+    for (const auto& file : fds.file()) {
+      const std::string& pkg = file.package();
+      for (const auto& ext : file.extension()) {
+        const std::string full = pkg.empty() ? ext.name() : (pkg + "." + ext.name());
+        exts[full] = ext;
+      }
+      for (const auto& md : file.message_type()) {
+        WalkMsg(pkg, md);
+      }
+    }
+  }
+
+  void WalkMsg(const std::string& prefix, const ::google::protobuf::DescriptorProto& md) {
+    const std::string full = prefix.empty() ? md.name() : (prefix + "." + md.name());
+    msgs[full] = md;
+    for (const auto& ext : md.extension()) {
+      exts[full + "." + ext.name()] = ext;
+    }
+    for (const auto& nested : md.nested_type()) {
+      WalkMsg(full, nested);
+    }
+  }
+};
+
+void FillProtoFieldPath(
+    const std::vector<::easyvalidate::FieldPathElement>& elems,
+    ::buf::validate::FieldPath* out) {
+  for (const auto& el : elems) {
+    auto* dst = out->add_elements();
+    if (el.field_number != 0) {
+      dst->set_field_number(el.field_number);
+    }
+    dst->set_field_name(el.field_name);
+    if (el.field_type != 0) {
+      dst->set_field_type(static_cast<::google::protobuf::FieldDescriptorProto::Type>(el.field_type));
+    }
+    const bool has_sub = (el.subscript.kind != ::easyvalidate::SubscriptKind::kNone);
+    if (has_sub && el.key_type != 0) {
+      dst->set_key_type(static_cast<::google::protobuf::FieldDescriptorProto::Type>(el.key_type));
+    }
+    if (has_sub && el.value_type != 0) {
+      dst->set_value_type(static_cast<::google::protobuf::FieldDescriptorProto::Type>(el.value_type));
+    }
+    switch (el.subscript.kind) {
+      case ::easyvalidate::SubscriptKind::kNone:
+        break;
+      case ::easyvalidate::SubscriptKind::kIndex:
+        dst->set_index(el.subscript.index_val);
+        break;
+      case ::easyvalidate::SubscriptKind::kBoolKey:
+        dst->set_bool_key(el.subscript.bool_val);
+        break;
+      case ::easyvalidate::SubscriptKind::kIntKey:
+        dst->set_int_key(el.subscript.int_val);
+        break;
+      case ::easyvalidate::SubscriptKind::kUintKey:
+        dst->set_uint_key(el.subscript.uint_val);
+        break;
+      case ::easyvalidate::SubscriptKind::kStringKey:
+        dst->set_string_key(el.subscript.string_val);
+        break;
+    }
+  }
+}
+
+bool ParseUint64(std::string_view sv, std::uint64_t& out) {
+  if (sv.empty()) return false;
+  std::uint64_t val = 0;
+  for (char c : sv) {
+    if (c < '0' || c > '9') return false;
+    val = val * 10ULL + static_cast<std::uint64_t>(c - '0');
+  }
+  out = val;
+  return true;
+}
+
+bool UnmarshalRulePath(
+    std::string_view rule_path,
+    const DescriptorIndex& index,
+    ::buf::validate::FieldPath* out) {
+  auto cur_it = index.msgs.find("buf.validate.FieldRules");
+  const ::google::protobuf::DescriptorProto* cur_msg =
+      (cur_it == index.msgs.end()) ? nullptr : &cur_it->second;
+
+  std::string_view rem = rule_path;
+  while (!rem.empty()) {
+    std::string_view seg;
+    bool is_ext = false;
+    if (rem.front() == '[') {
+      const std::size_t close = rem.find(']', 1);
+      if (close == std::string_view::npos) return false;
+      seg = rem.substr(1, close - 1);
+      rem.remove_prefix(close + 1);
+      if (rem.starts_with(".")) rem.remove_prefix(1);
+      is_ext = true;
+    } else {
+      const std::size_t dot = rem.find('.');
+      if (dot == std::string_view::npos) {
+        seg = rem;
+        rem = {};
+      } else {
+        seg = rem.substr(0, dot);
+        rem.remove_prefix(dot + 1);
+      }
+    }
+
+    if (is_ext) {
+      auto ext_it = index.exts.find(std::string(seg));
+      if (ext_it == index.exts.end()) return false;
+      const auto& ext = ext_it->second;
+      auto* dst = out->add_elements();
+      if (ext.has_number()) dst->set_field_number(ext.number());
+      dst->set_field_name("[" + std::string(seg) + "]");
+      if (ext.has_type()) dst->set_field_type(ext.type());
+      if (ext.has_type_name()) {
+        std::string_view tn = ext.type_name();
+        if (tn.starts_with(".")) tn.remove_prefix(1);
+        auto m_it = index.msgs.find(std::string(tn));
+        cur_msg = (m_it == index.msgs.end()) ? nullptr : &m_it->second;
+      }
+      continue;
+    }
+
+    std::string_view field_seg = seg;
+    bool has_idx = false;
+    std::uint64_t idx_val = 0;
+    const std::size_t lb = seg.find('[');
+    if (lb != std::string_view::npos && seg.back() == ']') {
+      if (!ParseUint64(seg.substr(lb + 1, seg.size() - lb - 2), idx_val)) return false;
+      field_seg = seg.substr(0, lb);
+      has_idx = true;
+    }
+
+    if (cur_msg == nullptr) return false;
+    const ::google::protobuf::FieldDescriptorProto* found = nullptr;
+    for (const auto& f : cur_msg->field()) {
+      if (f.name() == field_seg) {
+        found = &f;
+        break;
+      }
+    }
+    if (found == nullptr) return false;
+
+    auto* dst = out->add_elements();
+    if (found->has_number()) dst->set_field_number(found->number());
+    dst->set_field_name(found->name());
+    if (found->has_type()) dst->set_field_type(found->type());
+    if (has_idx) dst->set_index(idx_val);
+    if (found->has_type_name()) {
+      std::string_view tn = found->type_name();
+      if (tn.starts_with(".")) tn.remove_prefix(1);
+      auto m_it = index.msgs.find(std::string(tn));
+      cur_msg = (m_it == index.msgs.end()) ? nullptr : &m_it->second;
+    }
+  }
+  return true;
+}
+
+::buf::validate::conformance::harness::TestResult RunCase(
+    std::string_view type_url,
+    std::string_view raw,
+    const std::unordered_map<std::string, ValidateFn>& reg,
+    const std::unordered_map<std::string, std::string>& errs,
+    const DescriptorIndex& index) {
+  ::buf::validate::conformance::harness::TestResult res;
+
+  std::string_view full_name = type_url;
+  const std::size_t slash = type_url.rfind('/');
+  if (slash != std::string_view::npos) {
+    full_name = type_url.substr(slash + 1);
+  }
+  const std::string full_key(full_name);
+
+  if (auto err_it = errs.find(full_key); err_it != errs.end()) {
+    res.set_compilation_error(err_it->second);
+    return res;
+  }
+  if (full_name == "google.protobuf.Any") {
+    res.set_success(true);
+    return res;
+  }
+
+  auto fn_it = reg.find(full_key);
+  if (fn_it == reg.end()) {
+    res.set_unexpected_error("unknown message type: " + full_key);
+    return res;
+  }
+
+  ::easyvalidate::ValidationResult val_res;
+  if (!fn_it->second(raw, val_res)) {
+    res.set_unexpected_error("unmarshal case failed for " + full_key);
+    return res;
+  }
+
+  if (val_res.ok()) {
+    res.set_success(true);
+    return res;
+  }
+  if (val_res.is_runtime_error()) {
+    res.set_runtime_error(val_res.runtime_error().message);
+    return res;
+  }
+
+  auto* proto_viols = res.mutable_validation_error();
+  for (const auto& v : val_res.violations()) {
+    auto* pv = proto_viols->add_violations();
+    if (!v.field_path.empty()) {
+      FillProtoFieldPath(v.field_path, pv->mutable_field());
+    }
+    if (!v.rule_path.empty()) {
+      ::buf::validate::FieldPath rp;
+      if (UnmarshalRulePath(v.rule_path, index, &rp)) {
+        *pv->mutable_rule() = std::move(rp);
+      }
+    }
+    pv->set_rule_id(v.rule_id);
+    pv->set_message(v.message);
+    if (v.for_key) {
+      pv->set_for_key(true);
+    }
+  }
+  return res;
+}
+
+}  // namespace
+
+}  // namespace easyvalidate_conformance
+
+int main(int argc, char** argv) {
+  std::ios::sync_with_stdio(false);
+
+  std::ostringstream in_buf;
+  in_buf << std::cin.rdbuf();
+  const std::string input = in_buf.str();
+
+  ::buf::validate::conformance::harness::TestConformanceRequest req;
+  if (!req.ParseFromString(input)) {
+    std::cerr << "failed to decode TestConformanceRequest\n";
+    return 1;
+  }
+
+  easyvalidate_conformance::DescriptorIndex index;
+  if (argc > 1 && argv[1][0] != '\0') {
+    std::ifstream fds_in(argv[1], std::ios::binary);
+    if (fds_in) {
+      std::ostringstream fds_buf;
+      fds_buf << fds_in.rdbuf();
+      ::google::protobuf::FileDescriptorSet static_fds;
+      if (static_fds.ParseFromString(fds_buf.str())) {
+        index.Ingest(static_fds);
+      }
+    }
+  }
+  if (req.has_fdset()) {
+    index.Ingest(req.fdset());
+  }
+
+  std::unordered_map<std::string, easyvalidate_conformance::ValidateFn> reg;
+  std::unordered_map<std::string, std::string> errs;
+  easyvalidate_conformance::RegisterAllConformanceMessages(reg, errs);
+
+  ::buf::validate::conformance::harness::TestConformanceResponse resp;
+  auto* results = resp.mutable_results();
+  for (const auto& [case_name, any_msg] : req.cases()) {
+    (*results)[case_name] = easyvalidate_conformance::RunCase(
+        any_msg.type_url(), any_msg.value(), reg, errs, index);
+  }
+
+  std::string out;
+  if (!resp.SerializeToString(&out)) {
+    std::cerr << "failed to serialize TestConformanceResponse\n";
+    return 1;
+  }
+  std::cout.write(out.data(), static_cast<std::streamsize>(out.size()));
+  std::cout.flush();
+  return 0;
+}

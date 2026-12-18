@@ -1,11 +1,9 @@
 // Package runtimeembed provides canonical embedded runtime sources for
 // runtime=inline code generation and the shared RFC format test-vector spec.
 //
-// Waves 1-3 add per-language embed files (runtime/embed_<lang>.go) containing
-// //go:embed directives and exported <Lang>Bundle() (InlineBundle, error)
-// constructors built via BundleFromFS or BundleFromFiles. That keeps parallel
-// language additions merge-conflict free while satisfying gochecknoglobals and
-// gochecknoinits.
+// Each non-Go target provides a per-language runtime/embed_<lang>.go file
+// containing //go:embed directives and an exported <Lang>Bundle() constructor
+// built via BundleFromFS or BundleFromFiles.
 package runtimeembed
 
 import (
@@ -97,12 +95,8 @@ func NewRegistry() *Registry {
 }
 
 // DefaultRegistry constructs a Registry containing all built-in embedded
-// inline runtime bundles compiled into this binary.
-//
-// Wave 1 ships Python, TypeScript, Java, and Kotlin inline bundles;
-// Wave 2 adds Swift, Dart, and Rust inline bundles; Wave 3 adds further
-// per-language runtime/embed_<lang>.go files (exporting <Lang>Bundle)
-// and registers them here during wave integration.
+// inline runtime bundles compiled into this binary (all 9 non-Go targets:
+// python, typescript, java, kotlin, swift, dart, rust, csharp, cpp).
 func DefaultRegistry() *Registry {
 	reg := NewRegistry()
 	mustRegister(reg, "python", PythonBundle)
@@ -112,6 +106,8 @@ func DefaultRegistry() *Registry {
 	mustRegister(reg, "swift", SwiftBundle)
 	mustRegister(reg, "dart", DartBundle)
 	mustRegister(reg, "rust", RustBundle)
+	mustRegister(reg, "csharp", CSharpBundle)
+	mustRegister(reg, "cpp", CPPBundle)
 
 	return reg
 }

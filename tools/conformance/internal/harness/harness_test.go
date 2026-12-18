@@ -218,11 +218,11 @@ func TestRegistryDispatchAndUnsupported(t *testing.T) {
 	t.Parallel()
 
 	defaultReg := harness.DefaultRegistry()
-	wantDefaultLangs := []string{"dart", "go", "java", "kotlin", "python", "rust", "swift", "typescript"}
+	wantDefaultLangs := []string{"cpp", "csharp", "dart", "go", "java", "kotlin", "python", "rust", "swift", "typescript"}
 	if got := defaultReg.Languages(); !reflect.DeepEqual(got, wantDefaultLangs) {
 		t.Fatalf("DefaultRegistry().Languages() = %v, want %v", got, wantDefaultLangs)
 	}
-	for _, lang := range []string{"", "go", "python", "py", "typescript", "ts", "java", "kotlin", "kt", "swift", "dart", "rust", "rs"} {
+	for _, lang := range []string{"", "go", "python", "py", "typescript", "ts", "java", "kotlin", "kt", "swift", "dart", "rust", "rs", "csharp", "cs", "cpp"} {
 		if !defaultReg.Has(lang) {
 			t.Errorf("DefaultRegistry().Has(%q) = false, want true", lang)
 		}

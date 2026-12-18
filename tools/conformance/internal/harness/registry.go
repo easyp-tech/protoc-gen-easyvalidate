@@ -10,8 +10,8 @@ import (
 )
 
 // Registry maps canonical target language names to their conformance Runner.
-// Adding a new language in Waves 1-3 requires only adding lang_<lang>.go and
-// registering its constructor in DefaultRegistry.
+// Each target language provides lang_<lang>.go and registers its constructor
+// in DefaultRegistry.
 type Registry struct {
 	runners map[string]Runner
 }
@@ -39,6 +39,8 @@ func DefaultRegistry() *Registry {
 		NewSwiftRunner(),
 		NewDartRunner(),
 		NewRustRunner(),
+		NewCSharpRunner(),
+		NewCPPRunner(),
 	)
 }
 

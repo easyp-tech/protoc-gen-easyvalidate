@@ -1,5 +1,5 @@
 name: easyvalidate_runtime
-version: 0.3.0
+version: 0.2.0
 description: >-
   Zero-reflection, zero-CEL runtime for protoc-gen-easyvalidate Dart validators.
   Pure Dart with no FFI or dart:io dependencies (works on Flutter, Web/Wasm, and VM).
