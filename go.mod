@@ -7,8 +7,8 @@ go 1.27.5
 require (
 	cel.dev/cel-go v0.33.2
 	github.com/easyp-tech/easyprotoc v0.3.0
-	github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.0.0-00010101000000-000000000000
-	github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.0.0
+	github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.1.0
+	github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.1.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -20,9 +20,4 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20240826202546-f6391c0de4c7 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20240826202546-f6391c0de4c7 // indirect
-)
-
-replace (
-	github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime => ./validateruntime
-	github.com/easyp-tech/protoc-gen-easyvalidate/valir => ./valir
 )
