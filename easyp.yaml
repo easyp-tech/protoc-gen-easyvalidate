@@ -1,0 +1,24 @@
+version: v1
+linters:
+  default: STANDARD
+  settings:
+    ENUM_ZERO_VALUE_SUFFIX:
+      suffix: UNSPECIFIED
+  ignore:
+    - proto/buf/validate
+    - proto/validate
+    - internal/testproto
+    - compat/proto
+    - benchmarks/proto
+    - examples
+breaking:
+  baseline: git:main
+  categories:
+    - FILE
+  ignore:
+    - proto/buf/validate
+    - proto/validate
+    - internal/testproto
+    - compat/proto
+    - benchmarks/proto
+    - examples

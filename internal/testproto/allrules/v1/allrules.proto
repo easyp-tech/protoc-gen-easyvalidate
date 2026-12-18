@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package testproto.allrules.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+import "val/v1/val.proto";
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/internal/testproto/allrules/v1;allrulesv1";
+
+option (val.v1.file) = {
+  code_prefix: "ORD_"
+};
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_DRAFT = 1;
+  ORDER_STATUS_PAID = 2;
+}
+
+message Address {
+  string city = 1 [(val.v1.field) = {
+    required: true
+    string: {min_len: 2, max_len: 64}
+    code: "ADDR_CITY_BAD"
+  }];
+  string postal_code = 2;
+  string internal_note = 3 [(val.v1.field) = {
+    required: true
+    string: {min_len: 5}
+  }];
+}
+
+message CreateOrderRequest {
+  option (val.v1.message) = {
+    field_mask_field: "update_mask"
+    nested: [
+      {
+        path: "shipping.postal_code"
+        rules: {
+          string: {pattern: "^[0-9]{5,6}$"}
+          code: "POSTAL_CODE_FORMAT"
+          error_message: "Postal code must be 5 or 6 digits"
+        }
+      }
+    ]
+    cel: [
+      {
+        id: "order.time_window"
+        code: "TIME_WINDOW_INVALID"
+        message: "deliver_by must be after created_at"
+        expression: "!has(this.deliver_by) || !has(this.created_at) || this.deliver_by > this.created_at"
+      }
+    ]
+  };
+
+  // Pure val.v1 with contexts & unique custom code.
+  string id = 1 [(val.v1.field) = {
+    required: true
+    string: {uuid: true}
+    code: "ORDER_ID_INVALID"
+    contexts: ["patch"]
+  }];
+
+  // Orthogonal merge: buf.validate rules + val.v1 custom code, error_message & context.
+  string email = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.email = true,
+    (val.v1.field) = {
+      code: "CUSTOMER_EMAIL_INVALID"
+      error_message: "Please provide a valid customer email"
+      contexts: ["create"]
+    }
+  ];
+
+  // Pure buf.validate drop-in with numeric range & enum defined_only.
+  int64 amount_cents = 3 [(buf.validate.field).int64 = {gt: 0, lte: 10000000}];
+  OrderStatus status = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+
+  // Repeated with unique + items rules.
+  repeated string tags = 5 [(val.v1.field).repeated = {
+    min_items: 1
+    max_items: 5
+    unique: true
+    items: {string: {min_len: 2, pattern: "^[a-z0-9-]+$"}}
+  }];
+
+  // Map with key & value rules.
+  map<string, int32> quantities = 6 [(buf.validate.field).map = {
+    max_pairs: 10
+    keys: {string: {min_len: 1}}
+    values: {int32: {gt: 0}}
+  }];
+
+  // Nested message with static skipped_fields (skips internal_note validation here).
+  Address shipping = 7 [(val.v1.field) = {
+    skipped_fields: ["internal_note"]
+  }];
+
+  // Shadow rule (evaluated only when WithShadowRules(true)).
+  string promo_code = 8 [(val.v1.field) = {
+    shadow: true
+    string: {prefix: "VIP-"}
+    code: "PROMO_SHADOW_PREFIX"
+  }];
+
+  // Oneof required.
+  oneof payment {
+    option (val.v1.oneof) = {
+      required: true
+      code: "PAYMENT_REQUIRED"
+    };
+    string card_token = 9 [(val.v1.field).string.min_len = 8];
+    string invoice_id = 10 [(val.v1.field).string.ulid = true];
+  }
+
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp deliver_by = 12;
+  google.protobuf.Duration ttl = 13 [(buf.validate.field).duration = {gt: {seconds: 0}, lte: {seconds: 86400}}];
+  google.protobuf.StringValue nickname = 14 [(buf.validate.field).string = {min_len: 3}];
+  google.protobuf.Any payload = 15 [(buf.validate.field).any = {in: ["type.googleapis.com/google.protobuf.Empty"]}];
+  google.protobuf.FieldMask update_mask = 16 [(buf.validate.field).field_mask = {not_in: ["id"]}];
+  repeated double weights = 17 [(buf.validate.field).repeated.items.double.finite = true];
+}
+
+// Mutually recursive messages (tests SCC cycle handling without infinite loops).
+message NodeA {
+  string name = 1 [(val.v1.field).string.min_len = 1];
+  NodeB next = 2;
+}
+
+message NodeB {
+  NodeA back = 1;
+}
+
+// Empty message with no rules (tests emit_empty=true default).
+message Ping {}

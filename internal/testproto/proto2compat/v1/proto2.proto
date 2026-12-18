@@ -1,0 +1,13 @@
+syntax = "proto2";
+
+package testproto.proto2compat.v1;
+
+import "buf/validate/validate.proto";
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/internal/testproto/proto2compat/v1;proto2compatv1";
+
+message LegacyProto2 {
+  optional string name = 1 [(buf.validate.field).string = {min_len: 2, max_len: 20}];
+  optional int32 count = 2 [(buf.validate.field).int32 = {gte: 1}];
+  optional string email = 3 [(buf.validate.field) = {required: true, string: {email: true}}];
+}

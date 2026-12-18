@@ -1,0 +1,77 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit-and-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify dependency cleanliness (valir & validateruntime)
+        run: |
+          (cd validateruntime && go list -m all) | grep -E 'cel-go|buf\.build|protoc-gen-validate' && exit 1 || true
+          (cd valir && go list -m all) | grep -E 'cel-go|buf\.build|protoc-gen-validate' && exit 1 || true
+
+      - name: Run valir tests
+        working-directory: valir
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Run validateruntime tests (standard + protoopaque)
+        working-directory: validateruntime
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go test -race -tags=protoopaque -count=1 ./...
+
+      - name: Run compiler, pipeline, golden & runtime tests (standard + protoopaque)
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go test -race -tags=protoopaque -count=1 ./internal/testproto/...
+
+      - name: Run frozen v0.1.0 gencode compatibility test
+        working-directory: testdata/compat/v0.1.0
+        run: go test -race -count=1 ./...
+
+      - name: Run differential oracle, gRPC middleware & PGV compat tests
+        working-directory: compat
+        run: |
+          go test -race -count=1 ./...
+          go test -race -tags=protoopaque -count=1 ./...
+
+      - name: Run example tests
+        working-directory: examples/basic_go
+        run: go test -race -count=1 ./...
+
+      - name: Check install script offline
+        run: sh scripts/check-install.sh
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "29.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run official bufbuild/protovalidate v1.3.0 conformance suite
+        run: make conformance

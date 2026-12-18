@@ -1,0 +1,22 @@
+edition = "2023";
+
+package oracle2023.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/go_features.proto";
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/compat/gen/oracle2023/v1;oracle2023v1";
+option features.(pb.go).api_level = API_OPAQUE;
+
+message OpaqueOracle {
+  string email = 1 [(buf.validate.field) = {
+    required: true
+    string: {email: true}
+  }];
+  int32 age = 2 [(buf.validate.field).int32 = {gte: 18, lte: 120}];
+  oneof contact {
+    option (buf.validate.oneof).required = true;
+    string phone = 3 [(buf.validate.field).string.min_len = 7];
+    string handle = 4 [(buf.validate.field).string.prefix = "@"];
+  }
+}

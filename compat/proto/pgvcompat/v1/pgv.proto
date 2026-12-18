@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package pgvcompat.v1;
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/compat/gen/pgvcompat/v1;pgvcompatv1";
+
+import "val/v1/val.proto";
+import "validate/validate.proto";
+
+enum AccountKind {
+  ACCOUNT_KIND_UNSPECIFIED = 0;
+  ACCOUNT_KIND_PERSONAL = 1;
+  ACCOUNT_KIND_BUSINESS = 2;
+}
+
+message NestedSpec {
+  string sku = 1 [(validate.rules).string.min_len = 3];
+}
+
+message LegacyAccount {
+  string email = 1 [
+    (validate.rules).string.email = true,
+    (val.v1.field).code = "PGV_ACCT_EMAIL_BAD"
+  ];
+  optional string alias = 2 [(validate.rules).string = {
+    min_len: 4
+    ignore_empty: true
+  }];
+  int32 seats = 3 [(validate.rules).int32 = {gte: 1, lte: 500}];
+  AccountKind kind = 4 [(validate.rules).enum = {defined_only: true, not_in: [0]}];
+  NestedSpec spec = 5 [(validate.rules).message.required = true];
+  NestedSpec ignored_spec = 6 [(validate.rules).message.skip = true];
+  oneof credential {
+    option (validate.required) = true;
+    string token = 7 [(validate.rules).string.min_len = 8];
+    string cert_id = 8 [(validate.rules).string.uuid = true];
+  }
+}
+
+message LegacyDisabled {
+  option (validate.disabled) = true;
+  string email = 1 [(validate.rules).string.email = true];
+}

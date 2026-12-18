@@ -1,0 +1,7 @@
+# Expected failures for strict AOT compilation against bufbuild/protovalidate v1.3.0.
+# Only genuinely dynamic non-AOT constructs belong here:
+#   - custom_rules / runtime/dyn_incorrect_type tests `dyn(this).b == 'foo'` expecting
+#     a runtime type error; protoc-gen-easyvalidate intentionally rejects `dyn()` at
+#     compile time in strict AOT mode (zero cel-go runtime).
+custom_rules:
+  - runtime/dyn_incorrect_type

@@ -1,0 +1,32 @@
+edition = "2023";
+
+package testproto.opaque.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/go_features.proto";
+import "val/v1/val.proto";
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/internal/testproto/opaque/v1;opaquev1";
+option features.(pb.go).api_level = API_OPAQUE;
+
+message OpaqueUser {
+  string email = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.email = true,
+    (val.v1.field).code = "OPAQUE_EMAIL_INVALID"
+  ];
+
+  int32 age = 2 [(val.v1.field).int32 = {gte: 18, lte: 150}];
+
+  oneof contact {
+    option (buf.validate.oneof).required = true;
+    string phone = 3 [(val.v1.field).string.min_len = 7];
+    string handle = 4 [(val.v1.field).string.prefix = "@"];
+  }
+
+  option (val.v1.message).cel = {
+    id: "opaque.age_phone"
+    code: "OPAQUE_CONTACT_RULE"
+    expression: "!has(this.handle) || size(this.handle) >= 3"
+  };
+}

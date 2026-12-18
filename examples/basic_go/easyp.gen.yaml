@@ -1,0 +1,14 @@
+version: v1
+plugins:
+  # In your own project, use EasyP remote plugins directly:
+  #   - remote: plugins.easyp.tech/protocolbuffers/go:v1.36.12
+  #   - remote: plugins.easyp.tech/easyp/validate:v0.1.0
+  - command: ["go", "run", "-C", "../..", "google.golang.org/protobuf/cmd/protoc-gen-go"]
+    out: gen
+    opts:
+      paths: source_relative
+  - command: ["go", "run", "-C", "../..", "./cmd/protoc-gen-easyvalidate"]
+    out: gen
+    opts:
+      paths: source_relative
+      emit_empty: true

@@ -1,0 +1,472 @@
+syntax = "proto3";
+
+package val.v1;
+
+import "google/protobuf/descriptor.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/valir/valv1;valv1";
+
+// Private extension range 92001-92004 in v0.1.0; planned migration to an officially
+// registered global extension number (protocolbuffers/protobuf docs/options.md) before v1.0.0.
+extend google.protobuf.FileOptions {
+  FileRules file = 92001;
+}
+
+extend google.protobuf.MessageOptions {
+  MessageRules message = 92002;
+}
+
+extend google.protobuf.FieldOptions {
+  FieldRules field = 92003;
+}
+
+extend google.protobuf.OneofOptions {
+  OneofRules oneof = 92004;
+}
+
+// FileRules configures file-level defaults for validation code generation.
+message FileRules {
+  // Optional prefix prepended to auto-generated or custom error codes in this file (e.g. "ORD_").
+  optional string code_prefix = 1;
+  // Default contexts active when a caller invokes Validate without explicit contexts.
+  repeated string default_contexts = 2;
+}
+
+// Rule declares a compile-time AOT-compiled CEL constraint.
+message Rule {
+  // Rule identifier (maps to Violation.RuleID for protovalidate parity).
+  string id = 1;
+  // Unique machine-readable error code (maps to Violation.Code).
+  optional string code = 2;
+  // Human-readable error message returned when the expression evaluates to false.
+  optional string message = 3;
+  // CEL expression returning bool (false = violation) or string (non-empty = violation message).
+  string expression = 4;
+  // Activate this rule only when at least one listed context is active.
+  repeated string contexts = 5;
+  // Skip this rule when any listed context is active.
+  repeated string skip_contexts = 6;
+  // Shadow rule: evaluated only when caller passes WithShadowRules(true).
+  optional bool shadow = 7;
+}
+
+// MessageRules defines message-level validation constraints.
+message MessageRules {
+  repeated Rule cel = 1;
+  repeated string cel_expression = 2;
+  repeated MessageOneofRule oneof = 3;
+  // Declarative constraints targeting nested subpaths, e.g. "address.postal_code".
+  repeated NestedFieldRule nested = 4;
+  // Name of a google.protobuf.FieldMask field on this message driving partial validation.
+  optional string field_mask_field = 5;
+  // Default contexts active on this message when caller passes none.
+  repeated string default_contexts = 6;
+}
+
+// MessageOneofRule enforces mutual exclusivity across arbitrary message fields.
+message MessageOneofRule {
+  repeated string fields = 1;
+  optional bool required = 2;
+  optional string code = 3;
+  optional string error_message = 4;
+}
+
+// NestedFieldRule attaches standard or CEL constraints to a dot-separated nested field path.
+message NestedFieldRule {
+  string path = 1;
+  FieldRules rules = 2;
+}
+
+// OneofRules defines constraints on a protobuf oneof group.
+message OneofRules {
+  optional bool required = 1;
+  optional string code = 2;
+  optional string error_message = 3;
+  repeated string contexts = 4;
+  repeated string skip_contexts = 5;
+}
+
+// Ignore controls when field validation rules are skipped.
+enum Ignore {
+  IGNORE_UNSPECIFIED = 0;
+  IGNORE_IF_ZERO_VALUE = 1;
+  IGNORE_ALWAYS = 3;
+}
+
+// KnownRegex selects well-known standard regular expressions for StringRules.
+enum KnownRegex {
+  KNOWN_REGEX_UNSPECIFIED = 0;
+  KNOWN_REGEX_HTTP_HEADER_NAME = 1;
+  KNOWN_REGEX_HTTP_HEADER_VALUE = 2;
+}
+
+// FieldRules defines standalone field-level constraints, error codes, contexts, and messages.
+// It can be used standalone or alongside (buf.validate.field) / (validate.rules) to add
+// unique error codes, contexts, FieldMask skips, and custom messages.
+message FieldRules {
+  optional bool required = 1;
+  optional Ignore ignore = 2;
+  repeated Rule cel = 3;
+  repeated string cel_expression = 4;
+
+  // Unique machine-readable error code for violations on this field.
+  optional string code = 5;
+  // Per-rule unique machine-readable codes keyed by standard rule_id (e.g. "string.min_len").
+  map<string, string> rule_codes = 6;
+
+  // Human-readable error message overriding the default message for this field.
+  optional string error_message = 7;
+  // Per-rule human-readable error messages keyed by standard rule_id.
+  map<string, string> rule_messages = 8;
+
+  // Dot-separated subpaths to skip when validating a nested message field.
+  repeated string skipped_fields = 9;
+  // Activate this field's rules only when at least one listed context is active.
+  repeated string contexts = 10;
+  // Skip this field's rules when any listed context is active.
+  repeated string skip_contexts = 11;
+  // Shadow field rules: evaluated only when caller passes WithShadowRules(true).
+  optional bool shadow = 12;
+
+  oneof type {
+    FloatRules float = 20;
+    DoubleRules double = 21;
+    Int32Rules int32 = 22;
+    Int64Rules int64 = 23;
+    UInt32Rules uint32 = 24;
+    UInt64Rules uint64 = 25;
+    SInt32Rules sint32 = 26;
+    SInt64Rules sint64 = 27;
+    Fixed32Rules fixed32 = 28;
+    Fixed64Rules fixed64 = 29;
+    SFixed32Rules sfixed32 = 30;
+    SFixed64Rules sfixed64 = 31;
+    BoolRules bool = 32;
+    StringRules string = 33;
+    BytesRules bytes = 34;
+    EnumRules enum = 35;
+    RepeatedRules repeated = 36;
+    MapRules map = 37;
+    AnyRules any = 38;
+    DurationRules duration = 39;
+    TimestampRules timestamp = 40;
+    FieldMaskRules field_mask = 41;
+  }
+}
+
+message FloatRules {
+  optional float const = 1;
+  oneof less_than {
+    float lt = 2;
+    float lte = 3;
+  }
+  oneof greater_than {
+    float gt = 4;
+    float gte = 5;
+  }
+  repeated float in = 6;
+  repeated float not_in = 7;
+  optional bool finite = 8;
+  repeated float example = 9;
+}
+
+message DoubleRules {
+  optional double const = 1;
+  oneof less_than {
+    double lt = 2;
+    double lte = 3;
+  }
+  oneof greater_than {
+    double gt = 4;
+    double gte = 5;
+  }
+  repeated double in = 6;
+  repeated double not_in = 7;
+  optional bool finite = 8;
+  repeated double example = 9;
+}
+
+message Int32Rules {
+  optional int32 const = 1;
+  oneof less_than {
+    int32 lt = 2;
+    int32 lte = 3;
+  }
+  oneof greater_than {
+    int32 gt = 4;
+    int32 gte = 5;
+  }
+  repeated int32 in = 6;
+  repeated int32 not_in = 7;
+  repeated int32 example = 8;
+}
+
+message Int64Rules {
+  optional int64 const = 1;
+  oneof less_than {
+    int64 lt = 2;
+    int64 lte = 3;
+  }
+  oneof greater_than {
+    int64 gt = 4;
+    int64 gte = 5;
+  }
+  repeated int64 in = 6;
+  repeated int64 not_in = 7;
+  repeated int64 example = 8;
+}
+
+message UInt32Rules {
+  optional uint32 const = 1;
+  oneof less_than {
+    uint32 lt = 2;
+    uint32 lte = 3;
+  }
+  oneof greater_than {
+    uint32 gt = 4;
+    uint32 gte = 5;
+  }
+  repeated uint32 in = 6;
+  repeated uint32 not_in = 7;
+  repeated uint32 example = 8;
+}
+
+message UInt64Rules {
+  optional uint64 const = 1;
+  oneof less_than {
+    uint64 lt = 2;
+    uint64 lte = 3;
+  }
+  oneof greater_than {
+    uint64 gt = 4;
+    uint64 gte = 5;
+  }
+  repeated uint64 in = 6;
+  repeated uint64 not_in = 7;
+  repeated uint64 example = 8;
+}
+
+message SInt32Rules {
+  optional sint32 const = 1;
+  oneof less_than {
+    sint32 lt = 2;
+    sint32 lte = 3;
+  }
+  oneof greater_than {
+    sint32 gt = 4;
+    sint32 gte = 5;
+  }
+  repeated sint32 in = 6;
+  repeated sint32 not_in = 7;
+  repeated sint32 example = 8;
+}
+
+message SInt64Rules {
+  optional sint64 const = 1;
+  oneof less_than {
+    sint64 lt = 2;
+    sint64 lte = 3;
+  }
+  oneof greater_than {
+    sint64 gt = 4;
+    sint64 gte = 5;
+  }
+  repeated sint64 in = 6;
+  repeated sint64 not_in = 7;
+  repeated sint64 example = 8;
+}
+
+message Fixed32Rules {
+  optional fixed32 const = 1;
+  oneof less_than {
+    fixed32 lt = 2;
+    fixed32 lte = 3;
+  }
+  oneof greater_than {
+    fixed32 gt = 4;
+    fixed32 gte = 5;
+  }
+  repeated fixed32 in = 6;
+  repeated fixed32 not_in = 7;
+  repeated fixed32 example = 8;
+}
+
+message Fixed64Rules {
+  optional fixed64 const = 1;
+  oneof less_than {
+    fixed64 lt = 2;
+    fixed64 lte = 3;
+  }
+  oneof greater_than {
+    fixed64 gt = 4;
+    fixed64 gte = 5;
+  }
+  repeated fixed64 in = 6;
+  repeated fixed64 not_in = 7;
+  repeated fixed64 example = 8;
+}
+
+message SFixed32Rules {
+  optional sfixed32 const = 1;
+  oneof less_than {
+    sfixed32 lt = 2;
+    sfixed32 lte = 3;
+  }
+  oneof greater_than {
+    sfixed32 gt = 4;
+    sfixed32 gte = 5;
+  }
+  repeated sfixed32 in = 6;
+  repeated sfixed32 not_in = 7;
+  repeated sfixed32 example = 8;
+}
+
+message SFixed64Rules {
+  optional sfixed64 const = 1;
+  oneof less_than {
+    sfixed64 lt = 2;
+    sfixed64 lte = 3;
+  }
+  oneof greater_than {
+    sfixed64 gt = 4;
+    sfixed64 gte = 5;
+  }
+  repeated sfixed64 in = 6;
+  repeated sfixed64 not_in = 7;
+  repeated sfixed64 example = 8;
+}
+
+message BoolRules {
+  optional bool const = 1;
+  repeated bool example = 2;
+}
+
+message StringRules {
+  optional string const = 1;
+  optional uint64 len = 2;
+  optional uint64 min_len = 3;
+  optional uint64 max_len = 4;
+  optional uint64 len_bytes = 5;
+  optional uint64 min_bytes = 6;
+  optional uint64 max_bytes = 7;
+  optional string pattern = 8;
+  optional string prefix = 9;
+  optional string suffix = 10;
+  optional string contains = 11;
+  optional string not_contains = 12;
+  repeated string in = 13;
+  repeated string not_in = 14;
+  oneof well_known {
+    bool email = 15;
+    bool hostname = 16;
+    bool ip = 17;
+    bool ipv4 = 18;
+    bool ipv6 = 19;
+    bool uri = 20;
+    bool uri_ref = 21;
+    bool address = 22;
+    bool uuid = 23;
+    bool tuuid = 24;
+    bool ip_with_prefixlen = 25;
+    bool ipv4_with_prefixlen = 26;
+    bool ipv6_with_prefixlen = 27;
+    bool ip_prefix = 28;
+    bool ipv4_prefix = 29;
+    bool ipv6_prefix = 30;
+    bool host_and_port = 31;
+    bool ulid = 32;
+    bool protobuf_fqn = 33;
+    bool protobuf_dot_fqn = 34;
+    KnownRegex well_known_regex = 35;
+  }
+  optional bool strict = 36;
+  repeated string example = 37;
+}
+
+message BytesRules {
+  optional bytes const = 1;
+  optional uint64 len = 2;
+  optional uint64 min_len = 3;
+  optional uint64 max_len = 4;
+  optional string pattern = 5;
+  optional bytes prefix = 6;
+  optional bytes suffix = 7;
+  optional bytes contains = 8;
+  repeated bytes in = 9;
+  repeated bytes not_in = 10;
+  oneof well_known {
+    bool ip = 11;
+    bool ipv4 = 12;
+    bool ipv6 = 13;
+    bool uuid = 14;
+  }
+  repeated bytes example = 15;
+}
+
+message EnumRules {
+  optional int32 const = 1;
+  optional bool defined_only = 2;
+  repeated int32 in = 3;
+  repeated int32 not_in = 4;
+  repeated int32 example = 5;
+}
+
+message RepeatedRules {
+  optional uint64 min_items = 1;
+  optional uint64 max_items = 2;
+  optional bool unique = 3;
+  optional FieldRules items = 4;
+}
+
+message MapRules {
+  optional uint64 min_pairs = 1;
+  optional uint64 max_pairs = 2;
+  optional FieldRules keys = 3;
+  optional FieldRules values = 4;
+}
+
+message AnyRules {
+  repeated string in = 1;
+  repeated string not_in = 2;
+}
+
+message DurationRules {
+  optional google.protobuf.Duration const = 1;
+  oneof less_than {
+    google.protobuf.Duration lt = 2;
+    google.protobuf.Duration lte = 3;
+  }
+  oneof greater_than {
+    google.protobuf.Duration gt = 4;
+    google.protobuf.Duration gte = 5;
+  }
+  repeated google.protobuf.Duration in = 6;
+  repeated google.protobuf.Duration not_in = 7;
+  repeated google.protobuf.Duration example = 8;
+}
+
+message TimestampRules {
+  optional google.protobuf.Timestamp const = 1;
+  oneof less_than {
+    google.protobuf.Timestamp lt = 2;
+    google.protobuf.Timestamp lte = 3;
+    bool lt_now = 4;
+  }
+  oneof greater_than {
+    google.protobuf.Timestamp gt = 5;
+    google.protobuf.Timestamp gte = 6;
+    bool gt_now = 7;
+  }
+  optional google.protobuf.Duration within = 8;
+  repeated google.protobuf.Timestamp example = 9;
+}
+
+message FieldMaskRules {
+  optional google.protobuf.FieldMask const = 1;
+  repeated string in = 2;
+  repeated string not_in = 3;
+  repeated google.protobuf.FieldMask example = 4;
+}

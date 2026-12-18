@@ -1,0 +1,16 @@
+syntax = "proto2";
+
+package oracle2.v1;
+
+import "buf/validate/validate.proto";
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/compat/gen/oracle2/v1;oracle2v1";
+
+message Proto2Oracle {
+  required string email = 1 [(buf.validate.field).string.email = true];
+  optional string tag = 2 [(buf.validate.field).string = {min_len: 2, max_len: 10}];
+  optional int32 retries = 3 [
+    default = 3,
+    (buf.validate.field).int32 = {gte: 0, lte: 10}
+  ];
+}

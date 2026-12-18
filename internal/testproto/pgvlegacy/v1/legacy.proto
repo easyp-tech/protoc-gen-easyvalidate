@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package testproto.pgvlegacy.v1;
+
+import "validate/validate.proto";
+import "val/v1/val.proto";
+
+option go_package = "github.com/easyp-tech/protoc-gen-easyvalidate/internal/testproto/pgvlegacy/v1;pgvlegacyv1";
+
+enum LegacyRole {
+  LEGACY_ROLE_UNSPECIFIED = 0;
+  LEGACY_ROLE_USER = 1;
+  LEGACY_ROLE_ADMIN = 2;
+}
+
+message LegacySub {
+  string code = 1 [(validate.rules).string = {min_len: 3}];
+}
+
+message LegacyUser {
+  string email = 1 [
+    (validate.rules).string = {email: true},
+    (val.v1.field).code = "PGV_USER_EMAIL_INVALID"
+  ];
+  string nickname = 2 [(validate.rules).string = {min_len: 4, ignore_empty: true}];
+  int32 age = 3 [(validate.rules).int32 = {gte: 18, lte: 120}];
+  LegacyRole role = 4 [(validate.rules).enum = {defined_only: true, not_in: [0]}];
+  LegacySub sub = 5 [(validate.rules).message = {required: true}];
+  LegacySub skipped = 6 [(validate.rules).message = {skip: true}];
+
+  oneof auth {
+    option (validate.required) = true;
+    string token = 7 [(validate.rules).string = {min_len: 10}];
+    string api_key = 8 [(validate.rules).string = {prefix: "ak_"}];
+  }
+}
+
+message DisabledMsg {
+  option (validate.disabled) = true;
+  string email = 1 [(validate.rules).string = {email: true}];
+}
