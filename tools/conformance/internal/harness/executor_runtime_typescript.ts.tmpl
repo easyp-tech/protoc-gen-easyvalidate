@@ -1,0 +1,297 @@
+function collectFdsetIndexes(fdset: FileDescriptorSet | undefined): {
+  exts: Map<string, FieldDescriptorProto>;
+  msgs: Map<string, DescriptorProto>;
+} {
+  const exts = new Map<string, FieldDescriptorProto>();
+  const msgs = new Map<string, DescriptorProto>();
+  if (fdset === undefined) {
+    return { exts, msgs };
+  }
+
+  const walkMsg = (prefix: string, md: DescriptorProto): void => {
+    const full = prefix ? `${prefix}.${md.name}` : md.name;
+    msgs.set(full, md);
+    for (const ext of md.extension) {
+      exts.set(`${full}.${ext.name}`, ext);
+    }
+    for (const nested of md.nestedType) {
+      walkMsg(full, nested);
+    }
+  };
+
+  for (const file of fdset.file) {
+    const pkg = file.package;
+    for (const ext of file.extension) {
+      const full = pkg ? `${pkg}.${ext.name}` : ext.name;
+      exts.set(full, ext);
+    }
+    for (const md of file.messageType) {
+      walkMsg(pkg, md);
+    }
+  }
+  return { exts, msgs };
+}
+
+function toProtoFieldPath(elems: readonly EvFieldPathElement[]): FieldPath {
+  const outElems: FieldPathElement[] = [];
+  for (const el of elems) {
+    const init: {
+      fieldName: string;
+      fieldNumber?: number;
+      fieldType?: FieldDescriptorProto_Type;
+      keyType?: FieldDescriptorProto_Type;
+      valueType?: FieldDescriptorProto_Type;
+      subscript?: FieldPathElement["subscript"];
+    } = {
+      fieldName: el.fieldName,
+    };
+    if (el.fieldNumber !== 0) {
+      init.fieldNumber = el.fieldNumber;
+    }
+    if (el.fieldType !== 0) {
+      init.fieldType = el.fieldType as FieldDescriptorProto_Type;
+    }
+    switch (el.subscript) {
+      case "index":
+        init.subscript = { case: "index", value: BigInt(el.index ?? 0) };
+        break;
+      case "boolKey":
+        init.subscript = { case: "boolKey", value: el.boolKey ?? false };
+        break;
+      case "intKey":
+        init.subscript = { case: "intKey", value: el.intKey ?? 0n };
+        break;
+      case "uintKey":
+        init.subscript = { case: "uintKey", value: el.uintKey ?? 0n };
+        break;
+      case "stringKey":
+        init.subscript = { case: "stringKey", value: el.stringKey ?? "" };
+        break;
+      default:
+        break;
+    }
+    if (el.subscript !== "none") {
+      if (el.keyType !== undefined && el.keyType !== 0) {
+        init.keyType = el.keyType as FieldDescriptorProto_Type;
+      }
+      if (el.valueType !== undefined && el.valueType !== 0) {
+        init.valueType = el.valueType as FieldDescriptorProto_Type;
+      }
+    }
+    outElems.push(create(FieldPathElementSchema, init));
+  }
+  return create(FieldPathSchema, { elements: outElems });
+}
+
+function unmarshalRulePath(
+  rootDesc: DescMessage,
+  rulePath: string,
+  exts: Map<string, FieldDescriptorProto>,
+  fdsetMsgs: Map<string, DescriptorProto>,
+): FieldPath | undefined {
+  const elements: FieldPathElement[] = [];
+  let curDesc: DescMessage | undefined = rootDesc;
+  let curProto: DescriptorProto | undefined;
+  let rem = rulePath;
+
+  while (rem.length > 0) {
+    let seg: string;
+    let isExt = false;
+    if (rem.startsWith("[")) {
+      const end = rem.indexOf("]");
+      if (end < 0) {
+        return undefined;
+      }
+      isExt = true;
+      seg = rem.slice(1, end);
+      rem = rem.slice(end + 1);
+      if (rem.startsWith(".")) {
+        rem = rem.slice(1);
+      }
+    } else {
+      const dot = rem.indexOf(".");
+      if (dot >= 0) {
+        seg = rem.slice(0, dot);
+        rem = rem.slice(dot + 1);
+      } else {
+        seg = rem;
+        rem = "";
+      }
+    }
+
+    let idxStr = "";
+    if (!isExt) {
+      const lb = seg.indexOf("[");
+      if (lb >= 0 && seg.endsWith("]")) {
+        idxStr = seg.slice(lb + 1, -1);
+        seg = seg.slice(0, lb);
+      }
+    }
+
+    if (isExt) {
+      const extProto = exts.get(seg);
+      if (extProto === undefined) {
+        return undefined;
+      }
+      const el = create(FieldPathElementSchema, {
+        fieldNumber: extProto.number,
+        fieldName: `[${seg}]`,
+        fieldType: extProto.type,
+      });
+      elements.push(el);
+      if (extProto.typeName) {
+        const tname = extProto.typeName.startsWith(".") ? extProto.typeName.slice(1) : extProto.typeName;
+        curProto = fdsetMsgs.get(tname);
+        curDesc = undefined;
+      }
+      continue;
+    }
+
+    if (curDesc !== undefined) {
+      const fdesc = curDesc.fields.find((f) => f.name === seg);
+      if (fdesc === undefined) {
+        return undefined;
+      }
+      const el = create(FieldPathElementSchema, {
+        fieldNumber: fdesc.number,
+        fieldName: fdesc.name,
+        fieldType: fdesc.proto.type,
+        ...(idxStr !== "" ? { subscript: { case: "index", value: BigInt(idxStr) } } : {}),
+      });
+      elements.push(el);
+      if (fdesc.fieldKind === "message") {
+        curDesc = fdesc.message;
+        curProto = undefined;
+      } else if (fdesc.fieldKind === "list" && fdesc.listKind === "message") {
+        curDesc = fdesc.message;
+        curProto = undefined;
+      }
+    } else if (curProto !== undefined) {
+      const matched = curProto.field.find((fp) => fp.name === seg);
+      if (matched === undefined) {
+        return undefined;
+      }
+      const el = create(FieldPathElementSchema, {
+        fieldNumber: matched.number,
+        fieldName: matched.name,
+        fieldType: matched.type,
+        ...(idxStr !== "" ? { subscript: { case: "index", value: BigInt(idxStr) } } : {}),
+      });
+      elements.push(el);
+      if (matched.typeName) {
+        const tname = matched.typeName.startsWith(".") ? matched.typeName.slice(1) : matched.typeName;
+        curProto = fdsetMsgs.get(tname);
+      }
+    } else {
+      return undefined;
+    }
+  }
+
+  return create(FieldPathSchema, { elements });
+}
+
+function runCase(
+  typeUrl: string,
+  raw: Uint8Array,
+  exts: Map<string, FieldDescriptorProto>,
+  fdsetMsgs: Map<string, DescriptorProto>,
+): TestResult {
+  const slash = typeUrl.lastIndexOf("/");
+  const fullName = slash >= 0 ? typeUrl.slice(slash + 1) : typeUrl;
+
+  const compErr = COMPILE_ERRORS[fullName];
+  if (compErr !== undefined) {
+    return create(TestResultSchema, {
+      result: { case: "compilationError", value: compErr },
+    });
+  }
+  if (fullName === "google.protobuf.Any") {
+    return create(TestResultSchema, {
+      result: { case: "success", value: true },
+    });
+  }
+
+  const entry = CASE_REGISTRY[fullName];
+  if (entry === undefined) {
+    return create(TestResultSchema, {
+      result: { case: "unexpectedError", value: `unknown message type: ${fullName}` },
+    });
+  }
+
+  let msg: unknown;
+  try {
+    msg = fromBinary(entry.schema, raw);
+  } catch (err) {
+    return create(TestResultSchema, {
+      result: { case: "unexpectedError", value: `unmarshal case: ${err instanceof Error ? err.message : String(err)}` },
+    });
+  }
+
+  try {
+    entry.validate(msg);
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      const violations: ProtoViolation[] = [];
+      for (const v of err.violations) {
+        const init: {
+          ruleId: string;
+          message: string;
+          forKey?: boolean;
+          field?: FieldPath;
+          rule?: FieldPath;
+        } = {
+          ruleId: v.ruleId,
+          message: v.message,
+        };
+        if (v.forKey) {
+          init.forKey = true;
+        }
+        if (v.fieldPath.length > 0) {
+          init.field = toProtoFieldPath(v.fieldPath);
+        }
+        if (v.rulePath !== "") {
+          const rp = unmarshalRulePath(FieldRulesSchema, v.rulePath, exts, fdsetMsgs);
+          if (rp !== undefined) {
+            init.rule = rp;
+          }
+        }
+        violations.push(create(ViolationSchema, init));
+      }
+      return create(TestResultSchema, {
+        result: {
+          case: "validationError",
+          value: create(ViolationsSchema, { violations }),
+        },
+      });
+    }
+    if (err instanceof ValidationRuntimeError) {
+      return create(TestResultSchema, {
+        result: { case: "runtimeError", value: err.message },
+      });
+    }
+    return create(TestResultSchema, {
+      result: { case: "runtimeError", value: err instanceof Error ? err.message : String(err) },
+    });
+  }
+
+  return create(TestResultSchema, {
+    result: { case: "success", value: true },
+  });
+}
+
+function main(): void {
+  const input = fs.readFileSync(0);
+  const req = fromBinary(TestConformanceRequestSchema, input);
+  const { exts, msgs } = collectFdsetIndexes(req.fdset);
+
+  const results: Record<string, TestResult> = {};
+  for (const [caseName, anyMsg] of Object.entries(req.cases)) {
+    results[caseName] = runCase(anyMsg.typeUrl, anyMsg.value, exts, msgs);
+  }
+
+  const resp = create(TestConformanceResponseSchema, { results });
+  const out = toBinary(TestConformanceResponseSchema, resp);
+  fs.writeFileSync(1, out);
+}
+
+main();

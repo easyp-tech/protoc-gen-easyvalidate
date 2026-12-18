@@ -1,0 +1,142 @@
+syntax = "proto3";
+
+package orders.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "val/v1/val.proto";
+import "validate/validate.proto";
+
+option (val.v1.file).code_prefix = "ORD_";
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_PENDING = 1;
+  ORDER_STATUS_CONFIRMED = 2;
+}
+
+message ShippingAddress {
+  string city = 1 [(val.v1.field) = {
+    required: true
+    code: "SHIP_CITY_INVALID"
+    string: {min_len: 2, max_len: 64}
+  }];
+  string zip_code = 2;
+  string internal_notes = 3 [(val.v1.field) = {
+    required: true
+    code: "SHIP_INTERNAL_NOTES_SHORT"
+    string: {min_len: 3}
+  }];
+}
+
+// Demonstrates val.v1: dual codes, contexts, FieldMask, skipped_fields,
+// nested rules, shadow rules, WithNow, and cross-field AOT CEL.
+message CreateOrderRequest {
+  option (val.v1.message) = {
+    field_mask_field: "update_mask"
+    nested: {
+      path: "shipping.zip_code"
+      rules: {
+        code: "SHIP_ZIP_FORMAT"
+        string: {pattern: "^[0-9]{5}$"}
+      }
+    }
+    cel: {
+      id: "order.delivery_window"
+      code: "DELIVERY_WINDOW_INVALID"
+      message: "deliver_by must be after created_at"
+      expression: "!has(this.deliver_by) || !has(this.created_at) || this.deliver_by > this.created_at"
+    }
+  };
+
+  string id = 1 [(val.v1.field) = {
+    required: true
+    code: "ID_INVALID"
+    contexts: ["patch"]
+    string: {uuid: true}
+  }];
+
+  string customer_email = 2 [(val.v1.field) = {
+    required: true
+    code: "CUSTOMER_EMAIL_INVALID"
+    error_message: "Provide a valid customer email address"
+    contexts: ["create"]
+    string: {email: true}
+  }];
+
+  int64 total_cents = 3 [(val.v1.field) = {
+    code: "TOTAL_OUT_OF_RANGE"
+    int64: {gt: 0, lte: 10000000}
+  }];
+
+  OrderStatus status = 4 [(val.v1.field) = {
+    code: "STATUS_INVALID"
+    enum: {defined_only: true, not_in: [0]}
+  }];
+
+  ShippingAddress shipping = 5 [(val.v1.field) = {
+    skipped_fields: ["internal_notes"]
+  }];
+
+  string promo_code = 6 [(val.v1.field) = {
+    shadow: true
+    code: "PROMO_SHADOW_INVALID"
+    string: {pattern: "^PROMO-[0-9]{4}$"}
+  }];
+
+  google.protobuf.Timestamp created_at = 7 [(val.v1.field) = {
+    code: "CREATED_AT_FUTURE"
+    timestamp: {lt_now: true}
+  }];
+
+  google.protobuf.Timestamp deliver_by = 8;
+  google.protobuf.FieldMask update_mask = 9;
+}
+
+// Demonstrates buf.validate dialect alongside val.v1 in the same file.
+message CatalogItem {
+  option (buf.validate.message).cel = {
+    id: "catalog.price_bounds"
+    message: "sale_cents must not exceed list_cents"
+    expression: "this.sale_cents <= this.list_cents"
+  };
+
+  string item_id = 1 [(buf.validate.field).string.uuid = true];
+  string sku = 2 [(buf.validate.field).string.pattern = "^[A-Z]{3}-[0-9]{4}$"];
+  int64 list_cents = 3 [(buf.validate.field).int64.gt = 0];
+  int64 sale_cents = 4 [(buf.validate.field).int64.gte = 0];
+  repeated string tags = 5 [(buf.validate.field).repeated = {
+    max_items: 5
+    unique: true
+    items: {string: {min_len: 2, max_len: 16}}
+  }];
+  map<string, int32> stock_by_region = 6 [(buf.validate.field).map = {
+    min_pairs: 1
+    keys: {string: {len: 2}}
+    values: {int32: {gte: 0}}
+  }];
+}
+
+// Demonstrates legacy PGV (validate.rules) dialect with compat_pgv=true.
+message LegacyCustomer {
+  string email = 1 [(validate.rules).string.email = true];
+  int32 age = 2 [(validate.rules).int32.gte = 18];
+  ShippingAddress skipped_address = 3 [(validate.rules).message.skip = true];
+}
+
+// Demonstrates recursive message graphs validated to arbitrary depth.
+message CategoryNode {
+  string name = 1 [(val.v1.field) = {
+    required: true
+    code: "CATEGORY_NAME_SHORT"
+    string: {min_len: 2}
+  }];
+  CategoryNode parent = 2;
+  repeated CategoryNode children = 3;
+}
+
+// Demonstrates emit_empty=true vs emit_empty=false behavior.
+message PingRequest {
+  string nonce = 1;
+}

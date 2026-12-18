@@ -1,0 +1,306 @@
+package tech.easyp.validate.conformance;
+
+import build.buf.validate.FieldPath;
+import build.buf.validate.FieldPathElement;
+import build.buf.validate.FieldRules;
+import build.buf.validate.Violation;
+import build.buf.validate.Violations;
+import buf.validate.conformance.harness.Harness.TestConformanceRequest;
+import buf.validate.conformance.harness.Harness.TestConformanceResponse;
+import buf.validate.conformance.harness.Harness.TestResult;
+import com.google.protobuf.Any;
+import com.google.protobuf.ByteString;
+import com.google.protobuf.DescriptorProtos;
+import com.google.protobuf.Descriptors;
+import com.google.protobuf.Message;
+import com.google.protobuf.Parser;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import tech.easyp.validate.runtime.ValidationException;
+import tech.easyp.validate.runtime.ValidationRuntimeException;
+
+/** Conformance executor for bufbuild/protovalidate (Java AOT validators). */
+public final class ExecutorMain {
+    @FunctionalInterface
+    public interface ValidatorFn {
+        void validate(Message msg);
+    }
+
+    public record Entry(Parser<? extends Message> parser, ValidatorFn validator) {}
+
+    private ExecutorMain() {}
+
+    public static void main(String[] args) throws Exception {
+        byte[] input = System.in.readAllBytes();
+        TestConformanceRequest req = TestConformanceRequest.parseFrom(input);
+
+        Map<String, Entry> registry = new HashMap<>(1024);
+        Map<String, String> compileErrors = new HashMap<>(128);
+        ExecutorRegistry.registerAll(registry, compileErrors);
+
+        Map<String, Descriptors.FieldDescriptor> extMap = buildExtMap(req.getFdset());
+        Descriptors.Descriptor fieldRulesDesc = FieldRules.getDescriptor();
+
+        TestConformanceResponse.Builder resp = TestConformanceResponse.newBuilder();
+        for (Map.Entry<String, Any> item : req.getCasesMap().entrySet()) {
+            resp.putResults(
+                    item.getKey(),
+                    runCase(
+                            item.getValue().getTypeUrl(),
+                            item.getValue().getValue(),
+                            registry,
+                            compileErrors,
+                            fieldRulesDesc,
+                            extMap));
+        }
+
+        byte[] output = resp.build().toByteArray();
+        System.out.write(output);
+        System.out.flush();
+    }
+
+    private static TestResult runCase(
+            String typeUrl,
+            ByteString raw,
+            Map<String, Entry> registry,
+            Map<String, String> compileErrors,
+            Descriptors.Descriptor fieldRulesDesc,
+            Map<String, Descriptors.FieldDescriptor> extMap) {
+        String fullName = typeUrl;
+        int slash = fullName.lastIndexOf('/');
+        if (slash >= 0) {
+            fullName = fullName.substring(slash + 1);
+        }
+        String compErr = compileErrors.get(fullName);
+        if (compErr != null) {
+            return TestResult.newBuilder().setCompilationError(compErr).build();
+        }
+        if ("google.protobuf.Any".equals(fullName)) {
+            return TestResult.newBuilder().setSuccess(true).build();
+        }
+        Entry entry = registry.get(fullName);
+        if (entry == null) {
+            return TestResult.newBuilder()
+                    .setUnexpectedError("unknown message type: " + fullName)
+                    .build();
+        }
+        Message msg;
+        try {
+            msg = entry.parser().parsePartialFrom(raw);
+        } catch (Throwable ex) {
+            return TestResult.newBuilder()
+                    .setUnexpectedError("unmarshal case: " + ex.getMessage())
+                    .build();
+        }
+        try {
+            entry.validator().validate(msg);
+            return TestResult.newBuilder().setSuccess(true).build();
+        } catch (ValidationException ve) {
+            Violations.Builder out = Violations.newBuilder();
+            for (tech.easyp.validate.runtime.Violation v : ve.violations()) {
+                Violation.Builder bv =
+                        Violation.newBuilder().setRuleId(v.ruleId()).setMessage(v.message());
+                if (v.forKey()) {
+                    bv.setForKey(true);
+                }
+                if (!v.fieldPath().isEmpty()) {
+                    bv.setField(toProtoFieldPath(v.fieldPath()));
+                }
+                if (!v.rulePath().isEmpty()) {
+                    FieldPath rp = unmarshalRulePath(fieldRulesDesc, v.rulePath(), extMap);
+                    if (rp != null) {
+                        bv.setRule(rp);
+                    }
+                }
+                out.addViolations(bv.build());
+            }
+            return TestResult.newBuilder().setValidationError(out.build()).build();
+        } catch (ValidationRuntimeException re) {
+            return TestResult.newBuilder().setRuntimeError(re.getMessage()).build();
+        } catch (Throwable ex) {
+            return TestResult.newBuilder()
+                    .setUnexpectedError(ex.getClass().getName() + ": " + ex.getMessage())
+                    .build();
+        }
+    }
+
+    private static FieldPath toProtoFieldPath(
+            List<tech.easyp.validate.runtime.FieldPathElement> elems) {
+        FieldPath.Builder out = FieldPath.newBuilder();
+        for (tech.easyp.validate.runtime.FieldPathElement elem : elems) {
+            FieldPathElement.Builder pe =
+                    FieldPathElement.newBuilder().setFieldName(elem.fieldName());
+            if (elem.fieldNumber() != 0) {
+                pe.setFieldNumber(elem.fieldNumber());
+            }
+            if (elem.fieldType() != 0) {
+                DescriptorProtos.FieldDescriptorProto.Type ft =
+                        DescriptorProtos.FieldDescriptorProto.Type.forNumber(elem.fieldType());
+                if (ft != null) {
+                    pe.setFieldType(ft);
+                }
+            }
+            switch (elem.subscriptKind()) {
+                case NONE -> {}
+                case INDEX -> pe.setIndex(elem.index());
+                case BOOL_KEY -> pe.setBoolKey(elem.boolKey());
+                case INT_KEY -> pe.setIntKey(elem.intKey());
+                case UINT_KEY -> pe.setUintKey(elem.uintKey());
+                case STRING_KEY -> pe.setStringKey(elem.stringKey());
+            }
+            if (elem.subscriptKind() != tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.NONE) {
+                if (elem.keyType() != 0) {
+                    DescriptorProtos.FieldDescriptorProto.Type kt =
+                            DescriptorProtos.FieldDescriptorProto.Type.forNumber(elem.keyType());
+                    if (kt != null) {
+                        pe.setKeyType(kt);
+                    }
+                }
+                if (elem.valueType() != 0) {
+                    DescriptorProtos.FieldDescriptorProto.Type vt =
+                            DescriptorProtos.FieldDescriptorProto.Type.forNumber(elem.valueType());
+                    if (vt != null) {
+                        pe.setValueType(vt);
+                    }
+                }
+            }
+            out.addElements(pe.build());
+        }
+        return out.build();
+    }
+
+    private static Map<String, Descriptors.FieldDescriptor> buildExtMap(
+            DescriptorProtos.FileDescriptorSet fds) {
+        Map<String, Descriptors.FieldDescriptor> exts = new HashMap<>();
+        if (fds == null || fds.getFileCount() == 0) {
+            return exts;
+        }
+        Map<String, DescriptorProtos.FileDescriptorProto> protoByName = new HashMap<>();
+        for (DescriptorProtos.FileDescriptorProto fdp : fds.getFileList()) {
+            protoByName.put(fdp.getName(), fdp);
+        }
+        Map<String, Descriptors.FileDescriptor> built = new HashMap<>();
+        for (DescriptorProtos.FileDescriptorProto fdp : fds.getFileList()) {
+            Descriptors.FileDescriptor fd = buildFileDesc(fdp.getName(), protoByName, built);
+            if (fd != null) {
+                collectFileExtensions(fd, exts);
+            }
+        }
+        return exts;
+    }
+
+    private static Descriptors.FileDescriptor buildFileDesc(
+            String name,
+            Map<String, DescriptorProtos.FileDescriptorProto> protoByName,
+            Map<String, Descriptors.FileDescriptor> built) {
+        if (built.containsKey(name)) {
+            return built.get(name);
+        }
+        DescriptorProtos.FileDescriptorProto fdp = protoByName.get(name);
+        if (fdp == null) {
+            return null;
+        }
+        Descriptors.FileDescriptor[] deps =
+                new Descriptors.FileDescriptor[fdp.getDependencyCount()];
+        for (int i = 0; i < fdp.getDependencyCount(); i++) {
+            Descriptors.FileDescriptor dep =
+                    buildFileDesc(fdp.getDependency(i), protoByName, built);
+            if (dep == null) {
+                return null;
+            }
+            deps[i] = dep;
+        }
+        try {
+            Descriptors.FileDescriptor fd =
+                    Descriptors.FileDescriptor.buildFrom(fdp, deps, true);
+            built.put(name, fd);
+            return fd;
+        } catch (Throwable ex) {
+            return null;
+        }
+    }
+
+    private static void collectFileExtensions(
+            Descriptors.FileDescriptor fd, Map<String, Descriptors.FieldDescriptor> exts) {
+        for (Descriptors.FieldDescriptor ext : fd.getExtensions()) {
+            exts.put(ext.getFullName(), ext);
+        }
+        for (Descriptors.Descriptor msg : fd.getMessageTypes()) {
+            collectMsgExtensions(msg, exts);
+        }
+    }
+
+    private static void collectMsgExtensions(
+            Descriptors.Descriptor msg, Map<String, Descriptors.FieldDescriptor> exts) {
+        for (Descriptors.FieldDescriptor ext : msg.getExtensions()) {
+            exts.put(ext.getFullName(), ext);
+        }
+        for (Descriptors.Descriptor nested : msg.getNestedTypes()) {
+            collectMsgExtensions(nested, exts);
+        }
+    }
+
+    private static FieldPath unmarshalRulePath(
+            Descriptors.Descriptor rootDesc,
+            String path,
+            Map<String, Descriptors.FieldDescriptor> extMap) {
+        FieldPath.Builder out = FieldPath.newBuilder();
+        Descriptors.Descriptor cur = rootDesc;
+        String rem = path;
+        while (!rem.isEmpty()) {
+            String seg;
+            boolean isExt = false;
+            if (rem.charAt(0) == '[') {
+                int end = rem.indexOf(']');
+                if (end < 0) {
+                    return null;
+                }
+                isExt = true;
+                seg = rem.substring(1, end);
+                rem = rem.substring(end + 1);
+                if (rem.startsWith(".")) {
+                    rem = rem.substring(1);
+                }
+            } else {
+                int dot = rem.indexOf('.');
+                if (dot >= 0) {
+                    seg = rem.substring(0, dot);
+                    rem = rem.substring(dot + 1);
+                } else {
+                    seg = rem;
+                    rem = "";
+                }
+            }
+
+            String idxStr = "";
+            if (!isExt) {
+                int lb = seg.indexOf('[');
+                if (lb >= 0 && seg.endsWith("]")) {
+                    idxStr = seg.substring(lb + 1, seg.length() - 1);
+                    seg = seg.substring(0, lb);
+                }
+            }
+
+            Descriptors.FieldDescriptor fd =
+                    isExt ? extMap.get(seg) : cur.findFieldByName(seg);
+            if (fd == null) {
+                return null;
+            }
+            String fieldName = isExt ? "[" + fd.getFullName() + "]" : fd.getName();
+            FieldPathElement.Builder el =
+                    FieldPathElement.newBuilder()
+                            .setFieldNumber(fd.getNumber())
+                            .setFieldName(fieldName)
+                            .setFieldType(fd.toProto().getType());
+            if (!idxStr.isEmpty()) {
+                el.setIndex(Long.parseUnsignedLong(idxStr));
+            }
+            out.addElements(el.build());
+            if (fd.getJavaType() == Descriptors.FieldDescriptor.JavaType.MESSAGE) {
+                cur = fd.getMessageType();
+            }
+        }
+        return out.build();
+    }
+}

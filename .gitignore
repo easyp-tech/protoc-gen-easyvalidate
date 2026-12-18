@@ -8,3 +8,19 @@ go.work
 go.work.sum
 /protoc-gen-easyvalidate
 /conformance-executor
+
+# Polyglot build artifacts and caches
+node_modules/
+.gradle/
+.kotlin/
+build/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.build/
+.dart_tool/
+target/
+obj/

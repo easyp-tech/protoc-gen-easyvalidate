@@ -74,17 +74,45 @@ func TestNormalizeLang(t *testing.T) {
 	}
 }
 
-func TestDefaultRegistryWave0(t *testing.T) {
+func TestDefaultRegistryWave1(t *testing.T) {
 	t.Parallel()
 
-	if langs := SupportedLanguages(); len(langs) != 0 {
-		t.Fatalf("expected 0 built-in inline bundles in Wave 0, got %v", langs)
+	wantLangs := []string{"java", "kotlin", "python", "typescript"}
+	if langs := SupportedLanguages(); !slices.Equal(langs, wantLangs) {
+		t.Fatalf("SupportedLanguages() = %v, want %v", langs, wantLangs)
 	}
-	if _, err := Lookup("python"); !errors.Is(err, ErrBundleNotFound) {
-		t.Fatalf("Lookup(python) error = %v, want ErrBundleNotFound", err)
+
+	reg := DefaultRegistry()
+	cases := []struct {
+		query    string
+		wantLang string
+	}{
+		{query: "python", wantLang: "python"},
+		{query: "py", wantLang: "python"},
+		{query: "typescript", wantLang: "typescript"},
+		{query: "ts", wantLang: "typescript"},
+		{query: "java", wantLang: "java"},
+		{query: "kotlin", wantLang: "kotlin"},
+		{query: "kt", wantLang: "kotlin"},
 	}
-	if _, err := Lookup("ts"); !errors.Is(err, ErrBundleNotFound) {
-		t.Fatalf("Lookup(ts) error = %v, want ErrBundleNotFound", err)
+	for _, tc := range cases {
+		if !reg.Has(tc.query) {
+			t.Errorf("DefaultRegistry().Has(%q) = false, want true", tc.query)
+		}
+		bundle, err := Lookup(tc.query)
+		if err != nil {
+			t.Fatalf("Lookup(%q) unexpected error: %v", tc.query, err)
+		}
+		if bundle.Lang != tc.wantLang {
+			t.Errorf("Lookup(%q).Lang = %q, want %q", tc.query, bundle.Lang, tc.wantLang)
+		}
+		if len(bundle.Files) == 0 {
+			t.Errorf("Lookup(%q) returned empty file list", tc.query)
+		}
+	}
+
+	if _, err := Lookup("rust"); !errors.Is(err, ErrBundleNotFound) {
+		t.Fatalf("Lookup(rust) error = %v, want ErrBundleNotFound", err)
 	}
 	if _, err := Lookup("   "); !errors.Is(err, ErrInvalidLang) {
 		t.Fatalf("Lookup(empty) error = %v, want ErrInvalidLang", err)

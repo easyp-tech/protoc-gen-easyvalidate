@@ -32,6 +32,10 @@ func NewRegistry(runners ...Runner) *Registry {
 func DefaultRegistry() *Registry {
 	return NewRegistry(
 		NewGoRunner(),
+		NewPythonRunner(),
+		NewTypeScriptRunner(),
+		NewJavaRunner(),
+		NewKotlinRunner(),
 	)
 }
 

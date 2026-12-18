@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "easyp-validate-runtime"
+version = "0.2.0"
+description = "Zero-reflection, zero-CEL-runtime validation helpers for protoc-gen-easyvalidate Python validators"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "protobuf>=5.26",
+]
+
+[project.optional-dependencies]
+grpc = [
+    "grpcio>=1.60",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "types-protobuf>=5.26",
+    "types-grpcio>=1.0",
+    "grpcio>=1.60",
+]
+
+[tool.setuptools.packages.find]
+include = ["easyp_validate_runtime*"]
+
+[tool.setuptools.package-data]
+easyp_validate_runtime = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true

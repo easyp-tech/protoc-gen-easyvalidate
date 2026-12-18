@@ -4,7 +4,7 @@ BIN_DIR := .tmp/bin
 LINT_MODULES := . valir validateruntime compat benchmarks examples/basic_go testdata/compat/v0.1.0
 VULN_MODULES := . valir validateruntime
 
-.PHONY: build lint vuln test test-opaque conformance clean
+.PHONY: build lint vuln test test-opaque conformance conformance-python conformance-typescript conformance-java conformance-kotlin conformance-wave1 clean
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -58,6 +58,56 @@ conformance: $(BIN_DIR)/protovalidate-conformance $(BIN_DIR)/protoc-gen-go
 		--expected_failures=tools/conformance/expected_failures.yaml \
 		--report_json=.tmp/conformance-report.json \
 		$(CURDIR)/$(BIN_DIR)/conformance-executor
+
+conformance-python: $(BIN_DIR)/protovalidate-conformance
+	go run ./tools/conformance/genconformance \
+		-lang=python \
+		-pv-dir $(PROTOVALIDATE_DIR) \
+		-out-dir .tmp/conformance-python \
+		-repo-root $(CURDIR)
+	$(BIN_DIR)/protovalidate-conformance \
+		--strict_error \
+		--expected_failures=tools/conformance/expected_failures.yaml \
+		--report_json=.tmp/conformance-report-python.json \
+		$(CURDIR)/$(BIN_DIR)/conformance-executor-python
+
+conformance-typescript: $(BIN_DIR)/protovalidate-conformance
+	go run ./tools/conformance/genconformance \
+		-lang=typescript \
+		-pv-dir $(PROTOVALIDATE_DIR) \
+		-out-dir .tmp/conformance-typescript \
+		-repo-root $(CURDIR)
+	$(BIN_DIR)/protovalidate-conformance \
+		--strict_error \
+		--expected_failures=tools/conformance/expected_failures.yaml \
+		--report_json=.tmp/conformance-report-typescript.json \
+		$(CURDIR)/$(BIN_DIR)/conformance-executor-typescript
+
+conformance-java: $(BIN_DIR)/protovalidate-conformance
+	go run ./tools/conformance/genconformance \
+		-lang=java \
+		-pv-dir $(PROTOVALIDATE_DIR) \
+		-out-dir .tmp/conformance-java \
+		-repo-root $(CURDIR)
+	$(BIN_DIR)/protovalidate-conformance \
+		--strict_error \
+		--expected_failures=tools/conformance/expected_failures.yaml \
+		--report_json=.tmp/conformance-report-java.json \
+		$(CURDIR)/$(BIN_DIR)/conformance-executor-java
+
+conformance-kotlin: $(BIN_DIR)/protovalidate-conformance
+	go run ./tools/conformance/genconformance \
+		-lang=kotlin \
+		-pv-dir $(PROTOVALIDATE_DIR) \
+		-out-dir .tmp/conformance-kotlin \
+		-repo-root $(CURDIR)
+	$(BIN_DIR)/protovalidate-conformance \
+		--strict_error \
+		--expected_failures=tools/conformance/expected_failures.yaml \
+		--report_json=.tmp/conformance-report-kotlin.json \
+		$(CURDIR)/$(BIN_DIR)/conformance-executor-kotlin
+
+conformance-wave1: conformance-python conformance-typescript conformance-java conformance-kotlin
 
 clean:
 	rm -rf .tmp

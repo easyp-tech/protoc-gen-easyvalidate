@@ -1,0 +1,280 @@
+package tech.easyp.validate.conformance
+
+import build.buf.validate.FieldPath
+import build.buf.validate.FieldPathElement
+import build.buf.validate.FieldRules
+import build.buf.validate.Violation
+import build.buf.validate.Violations
+import buf.validate.conformance.harness.Harness.TestConformanceRequest
+import buf.validate.conformance.harness.Harness.TestConformanceResponse
+import buf.validate.conformance.harness.Harness.TestResult
+import com.google.protobuf.ByteString
+import com.google.protobuf.DescriptorProtos
+import com.google.protobuf.Descriptors
+import com.google.protobuf.Message
+import com.google.protobuf.Parser
+import tech.easyp.validate.runtime.ValidationException
+import tech.easyp.validate.runtime.ValidationRuntimeException
+
+/** Conformance executor for bufbuild/protovalidate (Kotlin AOT validators). */
+public data class Entry(
+    val parser: Parser<out Message>,
+    val validator: (Message) -> Unit,
+)
+
+public object ExecutorMain {
+    @JvmStatic
+    public fun main(args: Array<String>) {
+        val input = System.`in`.readAllBytes()
+        val req = TestConformanceRequest.parseFrom(input)
+
+        val registry = HashMap<String, Entry>(1024)
+        val compileErrors = HashMap<String, String>(128)
+        registerAllConformanceMessages(registry, compileErrors)
+
+        val extMap = buildExtMap(req.fdset)
+        val fieldRulesDesc = FieldRules.getDescriptor()
+
+        val resp = TestConformanceResponse.newBuilder()
+        for ((caseName, anyMsg) in req.casesMap) {
+            resp.putResults(
+                caseName,
+                runCase(
+                    anyMsg.typeUrl,
+                    anyMsg.value,
+                    registry,
+                    compileErrors,
+                    fieldRulesDesc,
+                    extMap,
+                ),
+            )
+        }
+
+        val output = resp.build().toByteArray()
+        System.out.write(output)
+        System.out.flush()
+    }
+
+    private fun runCase(
+        typeUrl: String,
+        raw: ByteString,
+        registry: Map<String, Entry>,
+        compileErrors: Map<String, String>,
+        fieldRulesDesc: Descriptors.Descriptor,
+        extMap: Map<String, Descriptors.FieldDescriptor>,
+    ): TestResult {
+        val slash = typeUrl.lastIndexOf('/')
+        val fullName = if (slash >= 0) typeUrl.substring(slash + 1) else typeUrl
+
+        val compErr = compileErrors[fullName]
+        if (compErr != null) {
+            return TestResult.newBuilder().setCompilationError(compErr).build()
+        }
+        if (fullName == "google.protobuf.Any") {
+            return TestResult.newBuilder().setSuccess(true).build()
+        }
+        val entry = registry[fullName]
+            ?: return TestResult.newBuilder()
+                .setUnexpectedError("unknown message type: $fullName")
+                .build()
+
+        val msg = try {
+            entry.parser.parsePartialFrom(raw)
+        } catch (ex: Throwable) {
+            return TestResult.newBuilder()
+                .setUnexpectedError("unmarshal case: ${ex.message}")
+                .build()
+        }
+
+        return try {
+            entry.validator(msg)
+            TestResult.newBuilder().setSuccess(true).build()
+        } catch (ve: ValidationException) {
+            val out = Violations.newBuilder()
+            for (v in ve.violations()) {
+                val bv = Violation.newBuilder()
+                    .setRuleId(v.ruleId())
+                    .setMessage(v.message())
+                if (v.forKey()) {
+                    bv.setForKey(true)
+                }
+                if (v.fieldPath().isNotEmpty()) {
+                    bv.setField(toProtoFieldPath(v.fieldPath()))
+                }
+                if (v.rulePath().isNotEmpty()) {
+                    val rp = unmarshalRulePath(fieldRulesDesc, v.rulePath(), extMap)
+                    if (rp != null) {
+                        bv.setRule(rp)
+                    }
+                }
+                out.addViolations(bv.build())
+            }
+            TestResult.newBuilder().setValidationError(out.build()).build()
+        } catch (re: ValidationRuntimeException) {
+            TestResult.newBuilder().setRuntimeError(re.message ?: "runtime error").build()
+        } catch (ex: Throwable) {
+            TestResult.newBuilder()
+                .setUnexpectedError("${ex.javaClass.name}: ${ex.message}")
+                .build()
+        }
+    }
+
+    private fun toProtoFieldPath(
+        elems: List<tech.easyp.validate.runtime.FieldPathElement>,
+    ): FieldPath {
+        val out = FieldPath.newBuilder()
+        for (elem in elems) {
+            val pe = FieldPathElement.newBuilder().setFieldName(elem.fieldName())
+            if (elem.fieldNumber() != 0) {
+                pe.setFieldNumber(elem.fieldNumber())
+            }
+            if (elem.fieldType() != 0) {
+                DescriptorProtos.FieldDescriptorProto.Type.forNumber(elem.fieldType())
+                    ?.let { pe.setFieldType(it) }
+            }
+            when (elem.subscriptKind()) {
+                tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.NONE -> {}
+                tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.INDEX -> pe.setIndex(elem.index())
+                tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.BOOL_KEY -> pe.setBoolKey(elem.boolKey())
+                tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.INT_KEY -> pe.setIntKey(elem.intKey())
+                tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.UINT_KEY -> pe.setUintKey(elem.uintKey())
+                tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.STRING_KEY -> pe.setStringKey(elem.stringKey())
+            }
+            if (elem.subscriptKind() != tech.easyp.validate.runtime.FieldPathElement.SubscriptKind.NONE) {
+                if (elem.keyType() != 0) {
+                    DescriptorProtos.FieldDescriptorProto.Type.forNumber(elem.keyType())
+                        ?.let { pe.setKeyType(it) }
+                }
+                if (elem.valueType() != 0) {
+                    DescriptorProtos.FieldDescriptorProto.Type.forNumber(elem.valueType())
+                        ?.let { pe.setValueType(it) }
+                }
+            }
+            out.addElements(pe.build())
+        }
+        return out.build()
+    }
+
+    private fun buildExtMap(
+        fds: DescriptorProtos.FileDescriptorSet?,
+    ): Map<String, Descriptors.FieldDescriptor> {
+        val exts = HashMap<String, Descriptors.FieldDescriptor>()
+        if (fds == null || fds.fileCount == 0) {
+            return exts
+        }
+        val protoByName = HashMap<String, DescriptorProtos.FileDescriptorProto>(fds.fileCount)
+        for (fdp in fds.fileList) {
+            protoByName[fdp.name] = fdp
+        }
+        val built = HashMap<String, Descriptors.FileDescriptor>(fds.fileCount)
+        for (fdp in fds.fileList) {
+            val fd = buildFileDesc(fdp.name, protoByName, built)
+            if (fd != null) {
+                collectFileExtensions(fd, exts)
+            }
+        }
+        return exts
+    }
+
+    private fun buildFileDesc(
+        name: String,
+        protoByName: Map<String, DescriptorProtos.FileDescriptorProto>,
+        built: MutableMap<String, Descriptors.FileDescriptor>,
+    ): Descriptors.FileDescriptor? {
+        built[name]?.let { return it }
+        val fdp = protoByName[name] ?: return null
+        val deps = Array(fdp.dependencyCount) { idx ->
+            buildFileDesc(fdp.getDependency(idx), protoByName, built) ?: return null
+        }
+        return try {
+            val fd = Descriptors.FileDescriptor.buildFrom(fdp, deps, true)
+            built[name] = fd
+            fd
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun collectFileExtensions(
+        fd: Descriptors.FileDescriptor,
+        exts: MutableMap<String, Descriptors.FieldDescriptor>,
+    ) {
+        for (ext in fd.extensions) {
+            exts[ext.fullName] = ext
+        }
+        for (msg in fd.messageTypes) {
+            collectMsgExtensions(msg, exts)
+        }
+    }
+
+    private fun collectMsgExtensions(
+        msg: Descriptors.Descriptor,
+        exts: MutableMap<String, Descriptors.FieldDescriptor>,
+    ) {
+        for (ext in msg.extensions) {
+            exts[ext.fullName] = ext
+        }
+        for (nested in msg.nestedTypes) {
+            collectMsgExtensions(nested, exts)
+        }
+    }
+
+    private fun unmarshalRulePath(
+        rootDesc: Descriptors.Descriptor,
+        path: String,
+        extMap: Map<String, Descriptors.FieldDescriptor>,
+    ): FieldPath? {
+        val out = FieldPath.newBuilder()
+        var cur = rootDesc
+        var rem = path
+        while (rem.isNotEmpty()) {
+            var seg: String
+            var isExt = false
+            if (rem[0] == '[') {
+                val end = rem.indexOf(']')
+                if (end < 0) return null
+                isExt = true
+                seg = rem.substring(1, end)
+                rem = rem.substring(end + 1)
+                if (rem.startsWith(".")) {
+                    rem = rem.substring(1)
+                }
+            } else {
+                val dot = rem.indexOf('.')
+                if (dot >= 0) {
+                    seg = rem.substring(0, dot)
+                    rem = rem.substring(dot + 1)
+                } else {
+                    seg = rem
+                    rem = ""
+                }
+            }
+
+            var idxStr = ""
+            if (!isExt) {
+                val lb = seg.indexOf('[')
+                if (lb >= 0 && seg.endsWith("]")) {
+                    idxStr = seg.substring(lb + 1, seg.length - 1)
+                    seg = seg.substring(0, lb)
+                }
+            }
+
+            val fd = if (isExt) extMap[seg] else cur.findFieldByName(seg)
+            if (fd == null) return null
+
+            val fieldName = if (isExt) "[${fd.fullName}]" else fd.name
+            val el = FieldPathElement.newBuilder()
+                .setFieldNumber(fd.number)
+                .setFieldName(fieldName)
+                .setFieldType(fd.toProto().type)
+            if (idxStr.isNotEmpty()) {
+                el.setIndex(java.lang.Long.parseUnsignedLong(idxStr))
+            }
+            out.addElements(el.build())
+            if (fd.javaType == Descriptors.FieldDescriptor.JavaType.MESSAGE) {
+                cur = fd.messageType
+            }
+        }
+        return out.build()
+    }
+}

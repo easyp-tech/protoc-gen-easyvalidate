@@ -99,11 +99,24 @@ func NewRegistry() *Registry {
 // DefaultRegistry constructs a Registry containing all built-in embedded
 // inline runtime bundles compiled into this binary.
 //
-// Wave 0 ships the shared RFC format vector specification and registry
-// infrastructure; Waves 1-3 add per-language runtime/embed_<lang>.go files
+// Wave 1 ships Python, TypeScript, Java, and Kotlin inline bundles;
+// Waves 2-3 add further per-language runtime/embed_<lang>.go files
 // (exporting <Lang>Bundle) and register them here during wave integration.
 func DefaultRegistry() *Registry {
-	return NewRegistry()
+	reg := NewRegistry()
+	mustRegister(reg, "python", PythonBundle)
+	mustRegister(reg, "typescript", TypeScriptBundle)
+	mustRegister(reg, "java", JavaBundle)
+	mustRegister(reg, "kotlin", KotlinBundle)
+
+	return reg
+}
+
+func mustRegister(reg *Registry, lang string, provider BundleProvider) {
+	err := reg.Register(lang, provider)
+	if err != nil {
+		panic(fmt.Sprintf("runtimeembed: register built-in bundle %q: %v", lang, err))
+	}
 }
 
 // Lookup returns the canonical inline runtime bundle for lang from DefaultRegistry.

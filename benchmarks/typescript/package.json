@@ -1,0 +1,21 @@
+{
+  "name": "easyvalidate-bench-ts",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "./generate.sh",
+    "typecheck": "tsc --noEmit",
+    "bench": "tsc && node dist/src/bench.js"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.2.0",
+    "@bufbuild/protovalidate": "^1.0.0",
+    "@easyp-tech/validate-runtime": "file:../../runtime/typescript"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "^2.2.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
