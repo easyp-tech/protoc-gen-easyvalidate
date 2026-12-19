@@ -7,8 +7,8 @@ go 1.27.5
 require (
 	cel.dev/cel-go v0.33.2
 	github.com/easyp-tech/easyprotoc v0.3.0
-	github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.1.0
-	github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.1.0
+	github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.2.0
+	github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.2.0
 	google.golang.org/protobuf v1.36.12
 )
 

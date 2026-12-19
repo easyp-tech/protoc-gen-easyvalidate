@@ -6,10 +6,10 @@ github.com/antlr4-go/antlr/v4 v4.13.1 h1:SqQKkuVZ+zWkMMNkjy5FZe5mr5WURWnlpmOuzYW
 github.com/antlr4-go/antlr/v4 v4.13.1/go.mod h1:GKmUxMtwp6ZgGwZSva4eWPC5mS6vUAmOABFgjdkM7Nw=
 github.com/easyp-tech/easyprotoc v0.3.0 h1:7Fp2AknHTkqID2sEAvactayrifXxjq5flaupCX4wr7U=
 github.com/easyp-tech/easyprotoc v0.3.0/go.mod h1:ZC2SUbOIvRBNEcLRH1J6gDP4R8RZWvOb+bn5BLQmQKk=
-github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.1.0 h1:hLwpF8+kYglOLEbKhYrIRSI7nbwxw1tCMWVnp/D99p8=
-github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.1.0/go.mod h1:0USUJ+Rk9EjOy9DUbEBVSCYFTt7hR0GsMHgxZtw1MpY=
-github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.1.0 h1:RZ+tOJZdoNBDg798ngAXBnI9atqVnW8pG5Qfp4dXtaU=
-github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.1.0/go.mod h1:fUZLENDXEihHGJmNGn1Xv4vf36LymnXm4Oei4Rs5vbo=
+github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.2.0 h1:6Or7RMKMcSa1DBaBynH5r8ngCxozxm38Az2mw/cwrz4=
+github.com/easyp-tech/protoc-gen-easyvalidate/validateruntime v0.2.0/go.mod h1:0USUJ+Rk9EjOy9DUbEBVSCYFTt7hR0GsMHgxZtw1MpY=
+github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.2.0 h1:bdRSIq93GttBedQdXHIqg+zlAKp/uIdMhgEggxyNtZU=
+github.com/easyp-tech/protoc-gen-easyvalidate/valir v0.2.0/go.mod h1:fUZLENDXEihHGJmNGn1Xv4vf36LymnXm4Oei4Rs5vbo=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 go.yaml.in/yaml/v3 v3.0.4 h1:tfq32ie2Jv2UxXFdLJdh3jXuOzWiL1fo0bu/FbuKpbc=
