@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +30,8 @@ const (
 	cppDockerImageBuildTag  = "easyvalidate-cpp-builder:local"
 	cppDockerRMFlag         = "--rm"
 	cppDockerRunSubcmd      = "run"
-	cppDockerProtocBaseArgs = 12
+	cppDockerProtocBaseArgs = 15
+	cppDockerBuildBaseArgs  = 11
 )
 
 const cppBuilderDockerfile = `FROM fedora:45
@@ -279,9 +281,11 @@ func compileCPPProtosInDocker(
 		return nil, err
 	}
 
-	dockerArgs := make([]string, 0, cppDockerProtocBaseArgs+len(allWithValidate))
+	userArgs := cppDockerUserArgs()
+	dockerArgs := make([]string, 0, cppDockerProtocBaseArgs+len(userArgs)+len(allWithValidate))
+	dockerArgs = append(dockerArgs, cppDockerRunSubcmd, cppDockerRMFlag)
+	dockerArgs = append(dockerArgs, userArgs...)
 	dockerArgs = append(dockerArgs,
-		cppDockerRunSubcmd, cppDockerRMFlag,
 		"-v", absRepo+":/work",
 		"-w", "/work",
 		cppDockerImage,
@@ -616,13 +620,30 @@ func buildCPPExecutorProject(ctx context.Context, repoRoot, outDir string, useNa
 		containerOut, containerBuild, containerBuild,
 	)
 
-	return RunCmd(ctx, "docker", []string{
-		cppDockerRunSubcmd, cppDockerRMFlag,
-		"-v", absRepo + ":/work",
+	userArgs := cppDockerUserArgs()
+	dockerArgs := make([]string, 0, cppDockerBuildBaseArgs+len(userArgs))
+	dockerArgs = append(dockerArgs, cppDockerRunSubcmd, cppDockerRMFlag)
+	dockerArgs = append(dockerArgs, userArgs...)
+	dockerArgs = append(dockerArgs,
+		"-v", absRepo+":/work",
 		"-w", "/work",
 		cppDockerImage,
 		"sh", "-eu", "-c", cmdStr,
-	}, repoRoot)
+	)
+
+	return RunCmd(ctx, "docker", dockerArgs, repoRoot)
+}
+
+func cppDockerUserArgs() []string {
+	return cppDockerUserArgsFor(runtime.GOOS, os.Getuid(), os.Getgid())
+}
+
+func cppDockerUserArgsFor(goos string, uid, gid int) []string {
+	if goos != "linux" || uid <= 0 || gid < 0 {
+		return nil
+	}
+
+	return []string{"-u", fmt.Sprintf("%d:%d", uid, gid), "-e", "HOME=/tmp"}
 }
 
 func writeCPPExecutorWrapper(repoRoot, outDir string, useNative bool) (string, error) {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -76,6 +77,20 @@ func TestWriteCPPExecutorWrapper(t *testing.T) {
 	}
 	if !strings.Contains(string(rawDocker), "docker run --rm -i") || !strings.Contains(string(rawDocker), cppDockerImage) {
 		t.Fatalf("unexpected docker wrapper:\n%s", string(rawDocker))
+	}
+}
+
+func TestCPPDockerUserArgsFor(t *testing.T) {
+	t.Parallel()
+
+	if got := cppDockerUserArgsFor("linux", 1001, 1001); !slices.Equal(got, []string{"-u", "1001:1001", "-e", "HOME=/tmp"}) {
+		t.Fatalf("linux non-root user args = %v", got)
+	}
+	if got := cppDockerUserArgsFor("linux", 0, 0); got != nil {
+		t.Fatalf("linux root user args = %v, want nil", got)
+	}
+	if got := cppDockerUserArgsFor("darwin", 501, 20); got != nil {
+		t.Fatalf("darwin user args = %v, want nil", got)
 	}
 }
 

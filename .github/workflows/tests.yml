@@ -99,6 +99,12 @@ jobs:
             examples/basic_go/go.sum
             testdata/compat/v0.1.0/go.sum
 
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "29.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Verify dependency cleanliness (valir & validateruntime)
         run: |
           (cd validateruntime && go list -m all) | grep -E 'cel-go|buf\.build|protoc-gen-validate' && exit 1 || true
@@ -482,7 +488,7 @@ jobs:
 
       - name: Build and test C++20 runtime (665 RFC vectors, GCC+RE2 & Clang+NO_RE2+no-exceptions, ASan/UBSan)
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work easyvalidate-cpp-builder:local bash -euo pipefail -c '
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/work" -w /work easyvalidate-cpp-builder:local bash -euo pipefail -c '
             cmake -S runtime/cpp -B .tmp/cpp-rt-gcc -G Ninja -DCMAKE_CXX_COMPILER=g++ -DEASYVALIDATE_ENABLE_SANITIZERS=ON
             cmake --build .tmp/cpp-rt-gcc
             ctest --test-dir .tmp/cpp-rt-gcc --output-on-failure
@@ -494,7 +500,7 @@ jobs:
 
       - name: Build and test C++20 examples (package, inline no-exceptions/no-RE2, .hpp, ASan/UBSan)
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/work" -w /work easyvalidate-cpp-builder:local bash -euo pipefail -c '
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/work" -w /work easyvalidate-cpp-builder:local bash -euo pipefail -c '
             cmake -S examples/basic_cpp -B .tmp/cpp-ex-clang -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DBASIC_CPP_ENABLE_SANITIZERS=ON
             cmake --build .tmp/cpp-ex-clang
             ctest --test-dir .tmp/cpp-ex-clang --output-on-failure
