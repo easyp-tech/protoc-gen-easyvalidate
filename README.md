@@ -88,11 +88,13 @@ Measured across the same 4 valid-message scenarios on Apple Silicon (`arm64`, re
 # easyp.gen.yaml
 version: v1
 plugins:
-  - remote: plugins.easyp.tech/protocolbuffers/go:v1.36.12
+  - remote: plugins.easyp.tech/protocolbuffers/go
+    version: v1.36.12
     out: gen
     opts:
       paths: source_relative
-  - remote: plugins.easyp.tech/easyp/validate:v0.2.0
+  - remote: plugins.easyp.tech/easyp/validate
+    version: v0.2.0
     out: gen
     opts:
       paths: source_relative
@@ -101,7 +103,8 @@ plugins:
 To target another language (with either `runtime: package` or self-contained `runtime: inline`), set `lang`:
 
 ```yaml
-  - remote: plugins.easyp.tech/easyp/validate:v0.2.0
+  - remote: plugins.easyp.tech/easyp/validate
+    version: v0.2.0
     out: gen/ts
     opts:
       lang: typescript
@@ -212,12 +215,14 @@ Keep all existing `(buf.validate.field)`, `(buf.validate.message)`, `(buf.valida
 # easyp.gen.yaml
 version: v1
 plugins:
-  - remote: plugins.easyp.tech/protocolbuffers/go:v1.36.12
+  - remote: plugins.easyp.tech/protocolbuffers/go
+    version: v1.36.12
     out: gen
     opts:
       paths: source_relative
       Mbuf/validate/validate.proto: github.com/easyp-tech/protoc-gen-easyvalidate/valir/bufvalidate
-  - remote: plugins.easyp.tech/easyp/validate:v0.2.0
+  - remote: plugins.easyp.tech/easyp/validate
+    version: v0.2.0
     out: gen
     opts:
       paths: source_relative
@@ -233,12 +238,14 @@ Enable `compat_pgv: true` to read `(validate.rules)`, `(validate.required)`, `(v
 # easyp.gen.yaml
 version: v1
 plugins:
-  - remote: plugins.easyp.tech/protocolbuffers/go:v1.36.12
+  - remote: plugins.easyp.tech/protocolbuffers/go
+    version: v1.36.12
     out: gen
     opts:
       paths: source_relative
       Mvalidate/validate.proto: github.com/easyp-tech/protoc-gen-easyvalidate/valir/pgv
-  - remote: plugins.easyp.tech/easyp/validate:v0.2.0
+  - remote: plugins.easyp.tech/easyp/validate
+    version: v0.2.0
     out: gen
     opts:
       paths: source_relative

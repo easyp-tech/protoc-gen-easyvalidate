@@ -1,8 +1,10 @@
 version: v1
 plugins:
   # In your own project, use EasyP remote plugins directly:
-  #   - remote: plugins.easyp.tech/protocolbuffers/python:v37.0
-  #   - remote: plugins.easyp.tech/easyp/validate:v0.2.0
+  #   - remote: plugins.easyp.tech/protocolbuffers/python
+  #     version: v37.0
+  #   - remote: plugins.easyp.tech/easyp/validate
+  #     version: v0.2.0
   - command: ["go", "run", "-C", "../..", "./cmd/protoc-gen-easyvalidate"]
     out: gen_pkg
     opts:
