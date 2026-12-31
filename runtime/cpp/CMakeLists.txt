@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(easyvalidate_runtime VERSION 0.2.0 LANGUAGES CXX)
+project(easyvalidate_runtime VERSION 0.2.1 LANGUAGES CXX)
 
 option(EASYVALIDATE_NO_RE2 "Disable RE2 dependency and use built-in Thompson NFA regex engine" OFF)
 option(EASYVALIDATE_BUILD_TESTS "Build easyvalidate C++20 runtime unit tests" ON)

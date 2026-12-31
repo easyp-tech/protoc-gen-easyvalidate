@@ -1,0 +1,17 @@
+protoc-gen-easyvalidate
+Copyright 2026 EasyP
+
+This product includes software developed by EasyP (https://easyp.tech).
+
+-------------------------------------------------------------------------------
+Third-party schema definitions vendored under Apache License 2.0:
+
+1. bufbuild/protovalidate (proto/buf/validate/validate.proto, v1.3.0)
+   Copyright 2023-2026 Buf Technologies, Inc.
+   Licensed under the Apache License, Version 2.0.
+   https://github.com/bufbuild/protovalidate
+
+2. envoyproxy/protoc-gen-validate (proto/validate/validate.proto, v1.3.3)
+   Copyright Envoy Project Authors / Buf Technologies, Inc.
+   Licensed under the Apache License, Version 2.0.
+   https://github.com/bufbuild/protoc-gen-validate

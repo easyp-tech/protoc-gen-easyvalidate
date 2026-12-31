@@ -1,13 +1,30 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "easyp-validate-runtime"
-version = "0.2.0"
+version = "0.2.1"
 description = "Zero-reflection, zero-CEL-runtime validation helpers for protoc-gen-easyvalidate Python validators"
+readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "EasyP", email = "support@easyp.tech" }]
+keywords = ["protobuf", "protovalidate", "validation", "grpc", "easyp"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
 dependencies = [
     "protobuf>=5.26",
 ]
@@ -24,6 +41,12 @@ dev = [
     "types-grpcio>=1.0",
     "grpcio>=1.60",
 ]
+
+[project.urls]
+Homepage = "https://easyp.tech"
+Repository = "https://github.com/easyp-tech/protoc-gen-easyvalidate"
+Issues = "https://github.com/easyp-tech/protoc-gen-easyvalidate/issues"
+Releases = "https://github.com/easyp-tech/protoc-gen-easyvalidate/releases"
 
 [tool.setuptools.packages.find]
 include = ["easyp_validate_runtime*"]
