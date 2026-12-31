@@ -6,8 +6,8 @@ plugins {
 }
 
 dependencies {
-    implementation("tech.easyp:easyvalidate-runtime:0.2.0")
-    implementation("tech.easyp:easyvalidate-runtime-kotlin:0.2.0")
+    implementation("tech.easyp:easyvalidate-runtime:0.2.1")
+    implementation("tech.easyp:easyvalidate-runtime-kotlin:0.2.1")
     implementation("com.google.protobuf:protobuf-java:4.37.1")
     implementation("com.google.protobuf:protobuf-kotlin:4.37.1")
 

@@ -4,7 +4,7 @@ plugins {
 }
 
 dependencies {
-    implementation("tech.easyp:easyvalidate-runtime:0.2.0")
+    implementation("tech.easyp:easyvalidate-runtime:0.2.1")
     implementation("build.buf:protovalidate:1.4.0")
     implementation("com.google.protobuf:protobuf-java:4.37.1")
     implementation("org.openjdk.jmh:jmh-core:1.37")
